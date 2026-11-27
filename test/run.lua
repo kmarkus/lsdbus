@@ -20,6 +20,7 @@ TestSig = require("testsig")
 TestServer = require("testserver")
 TestEvSrc = require("testevsrc")
 TestJob = require("testjob")
+TestWatchName = require("testwatchname")
 TestCredentials = require("testcredentials")
 TestLuaJIT = require("message_luajit")
 
