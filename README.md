@@ -641,6 +641,8 @@ same way and does not end the watch.
 > loop's error output, e.g. `NoReply` if the bus' method call timeout
 > (`bus:set_method_call_timeout`) is too short for the query.
 
+**example**: [watch-name.lua](examples/watch-name.lua)
+
 #### Periodic callbacks
 
 ```lua
