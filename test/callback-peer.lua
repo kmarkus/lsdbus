@@ -7,6 +7,7 @@
 -- prints "key value" lines, the last one is "done true"
 
 local lsdb = require("lsdbus")
+local busctl_find = require("busctl").find
 local fmt = string.format
 
 local scenario, bus = arg[1], arg[2]
@@ -44,6 +45,43 @@ local function call(member, ...)
    end
    slot:unref()
    return res or { "no reply" }
+end
+
+-- as call, for a method of another interface of the server object
+local function call_intf(intf, member, ...)
+   local sintf = S.intf
+   S.intf = intf
+   local res = call(member, ...)
+   S.intf = sintf
+   return res
+end
+
+-- the result of a call as string: the first result or the error name
+local function res2str(res)
+   if res[1] == '__error__' then return res[2][1] end
+   return tostring(res[1])
+end
+
+-- run busctl with args on our bus while serving it, return its output
+-- followed by "exit STATUS". nil if busctl does not reach our bus.
+local busctl_cmd
+
+local function busctl(args)
+   busctl_cmd = busctl_cmd or busctl_find(S.name)
+   if not busctl_cmd then return nil end
+
+   local tmp = os.tmpname()
+   os.execute(fmt("(%s --timeout=5 %s; echo exit $?) >%s 2>&1 &", busctl_cmd, args, tmp))
+   local output
+   for _=1,1000 do
+      srv:run(10*1000)
+      local f = io.open(tmp)
+      output = f:read("*a")
+      f:close()
+      if output:match("exit %d+\n$") then break end
+   end
+   os.remove(tmp)
+   return output
 end
 
 local scenarios = {}
@@ -190,6 +228,95 @@ function scenarios.loop_in_coroutine()
    end
    out("bad", table.concat(bad, "; "))
    per:unref(); obj:unref()
+end
+
+-- a signal with a NaN as dict key, which is no valid Lua table key
+function scenarios.nan_signal()
+   local n = 0
+   local slot = srv:match_signal(nil, S.path, S.intf, "Sig", function() n = n + 1 end)
+
+   local function emit(key)
+      local res = busctl(fmt("emit %s %s Sig 'a{ds}' 1 %s x", S.path, S.intf, key))
+      for _=1,20 do srv:run(1000) end
+      return res
+   end
+
+   if not emit("1.5") then
+      out("skip", "busctl does not reach the test bus")
+      return
+   end
+
+   assert(n == 1, "signal of busctl not received")
+   out("nan", (pcall(emit, "nan")))
+   emit("2.5")
+   out("signals", n)
+   slot:unref()
+end
+
+-- the same as argument of a method call
+function scenarios.nan_method()
+   local n = 0
+   local obj = lsdb.server.new(srv, S.path, {
+      name = S.intf,
+      methods = {
+	 Take = {
+	    { direction='in', name='dict', type='a{ds}' },
+	    { direction='out', name='res', type='s' },
+	    handler = function() n = n + 1 return "taken" end
+	 },
+      },
+   })
+
+   local function take(key)
+      return busctl(fmt("call %s %s %s Take 'a{ds}' 1 %s x", S.name, S.path, S.intf, key))
+   end
+
+   local res = take("1.5")
+
+   if not res then
+      out("skip", "busctl does not reach the test bus")
+      return
+   end
+
+   assert(res:match('"taken"'), res)
+
+   local ok, res = pcall(take, "nan")
+   out("nan", ok and res:match("[^\n]*") or res)
+   take("2.5")
+   out("calls", n)
+   obj:unref()
+end
+
+-- handler results and errors whose conversion raises an error
+function scenarios.raise_in_result()
+   local function raise() error("boom") end
+   local raise_len = setmetatable({}, { __len=raise })
+
+   local obj = lsdb.server.new(srv, S.path, {
+      name = S.intf,
+      methods = {
+	 Len = {
+	    { direction='out', name='res', type='ai' },
+	    handler = function() return raise_len end
+	 },
+	 Tostring = {
+	    handler = function() error(setmetatable({}, { __tostring=raise })) end
+	 },
+	 Ping = {
+	    { direction='out', name='res', type='s' },
+	    handler = function() return "pong" end
+	 },
+      },
+      properties = {
+	 Len = { access='read', type='ai', get=function() return raise_len end },
+      },
+   })
+
+   out("len", res2str(call('Len')))
+   out("tostring", res2str(call('Tostring')))
+   out("get", res2str(call_intf(lsdb.PropIntf, 'Get', 'ss', S.intf, 'Len')))
+   out("ping", res2str(call('Ping')))
+   obj:unref()
 end
 
 if not scenarios[scenario] then

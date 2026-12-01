@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "lsdbus.h"
 
 /* set in luaopen_lsdbus_core if the running VM is LuaJIT */
@@ -944,6 +945,12 @@ static int __msg_tolua(lua_State *L, sd_bus_message* m, char ctype, int raw, int
 			r = __msg_tolua(L, m, type, raw, mt);
 			if (r < 0)
 				return r;
+			/* lua_rawset raises on a NaN key (type d), which is
+			 * under control of the peer */
+			if (lua_type(L, -2) == LUA_TNUMBER && isnan(lua_tonumber(L, -2))) {
+				lua_pushliteral(L, "msg_tolua: NaN dict key");
+				return -EINVAL;
+			}
 			dbg("rawset into parent at -3");
 			lua_rawset(L, -3);
 			continue;

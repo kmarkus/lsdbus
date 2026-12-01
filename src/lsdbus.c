@@ -234,52 +234,69 @@ void push_string_or_nil(lua_State *L, const char* s)
 		lua_pushnil(L);
 }
 
+/* argument of the protected part of a message callback */
+struct msg_ctx {
+	sd_bus_message *m;
+	int raw;
+	int ret;	/* result of the Lua callback */
+};
+
 /**
- * generic signal callback
+ * generic signal callback, protected part [ctx, bus]
+ *
+ * A Lua error must not longjmp through the sd-bus frames (the event
+ * loop is unusable after that), and besides the callback the
+ * conversion of the message can raise one too.
  */
-static int __signal_callback(sd_bus_message *m, void *userdata, int raw)
+static int signal_callback_p(lua_State *L)
 {
-	int ret, nargs, top;
-	lua_State *L = evl_cb_state(userdata);
+	int nargs;
+	struct msg_ctx *c = (struct msg_ctx*) lua_touserdata(L, 1);
+	sd_bus_message *m = c->m;
 	sd_bus *b = sd_bus_message_get_bus(m);
 	sd_bus_slot *slot = sd_bus_get_current_slot(b);
 
-	top = lua_gettop(L);
-
 	regtab_get(L, REG_SLOT_TABLE, slot);
 
-	lua_pushvalue(L, 1); /* bus */
+	lua_pushvalue(L, 2); /* bus */
 	push_string_or_nil(L, sd_bus_message_get_sender(m));
 	push_string_or_nil(L, sd_bus_message_get_path(m));
 	push_string_or_nil(L, sd_bus_message_get_interface(m));
 	push_string_or_nil(L, sd_bus_message_get_member(m));
 
-	nargs = msg_tolua(L, m, raw);
+	nargs = msg_tolua(L, m, c->raw);
 
-	if(nargs<0) {
-		/* must not raise here, it would longjmp through the
-		 * sd-bus C frames */
-		fprintf(stderr, "signal callback: failed to convert message: %s\n",
-			lua_tostring(L, -1));
-		lua_settop(L, top);
-		return 0;
-	}
+	if (nargs<0)
+		return luaL_error(L, "failed to convert message: %s", lua_tostring(L, -1));
 
-	ret = lua_pcall(L, 5+nargs, 1, 0);
+	lua_call(L, 5+nargs, 1);
+	c->ret = lua_tointeger(L, -1);
+	return 0;
+}
 
-	if (ret != LUA_OK) {
+static int __signal_callback(sd_bus_message *m, void *userdata, int raw)
+{
+	int top;
+	struct msg_ctx c = { .m = m, .raw = raw, .ret = 0 };
+	lua_State *L = evl_cb_state(userdata);
+
+	top = lua_gettop(L);
+
+	lua_pushcfunction(L, signal_callback_p);
+	lua_pushlightuserdata(L, &c);
+	lua_pushvalue(L, 1); /* bus */
+
+	if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
 		const char *err = lua_tolstring(L, -1, NULL);
 		fprintf(stderr, "error in signal callback: %s\n", err?err:"-");
 		/* don't return an error to sd-bus, it would
 		 * propagate via sd_bus_process and terminate the
 		 * event loop */
-		ret = 0;
-	} else {
-		ret = lua_tointeger(L, -1);
+		c.ret = 0;
 	}
 
 	lua_settop(L, top);
-	return ret;
+	return c.ret;
 }
 
 static int signal_callback(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
@@ -342,25 +359,21 @@ static int lsdbus_match(lua_State *L)
 }
 
 /**
- * async mesage callback
+ * async message callback, protected part [ctx, bus]
  */
-static int method_callback(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+static int method_callback_p(lua_State *L)
 {
-	(void)ret_error;
-	int ret, nargs, top;
-	lua_State *L = evl_cb_state(userdata);
+	int nargs;
+	struct msg_ctx *c = (struct msg_ctx*) lua_touserdata(L, 1);
+	sd_bus_message *m = c->m;
 	sd_bus *b = sd_bus_message_get_bus(m);
 	sd_bus_slot *slot = sd_bus_get_current_slot(b);
 
-	top = lua_gettop(L);
-
 	regtab_get(L, REG_SLOT_TABLE, slot);
 
-	lua_pushvalue(L, 1); /* bus */
+	lua_pushvalue(L, 2); /* bus */
 
-	ret = sd_bus_message_is_method_error(m, NULL);
-
-	if (ret) {
+	if (sd_bus_message_is_method_error(m, NULL)) {
 		lua_pushstring(L, "__error__");
 		const sd_bus_error *e = sd_bus_message_get_error(m);
 		if (e) {
@@ -371,32 +384,39 @@ static int method_callback(sd_bus_message *m, void *userdata, sd_bus_error *ret_
 		}
 	} else {
 		nargs = msg_tolua(L, m, 0);
-		if (nargs<0) {
-			/* must not raise here, it would longjmp
-			 * through the sd-bus C frames */
-			fprintf(stderr, "async callback: failed to convert message: %s\n",
-				lua_tostring(L, -1));
-			lua_settop(L, top);
-			return 0;
-		}
+		if (nargs<0)
+			return luaL_error(L, "failed to convert message: %s", lua_tostring(L, -1));
 	}
 
-	ret = lua_pcall(L, 1+nargs, 1, 0);
+	lua_call(L, 1+nargs, 1);
+	c->ret = lua_tointeger(L, -1);
+	return 0;
+}
 
-	if (ret != LUA_OK) {
+static int method_callback(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+{
+	(void)ret_error;
+	int top;
+	struct msg_ctx c = { .m = m, .raw = 0, .ret = 0 };
+	lua_State *L = evl_cb_state(userdata);
+
+	top = lua_gettop(L);
+
+	lua_pushcfunction(L, method_callback_p);
+	lua_pushlightuserdata(L, &c);
+	lua_pushvalue(L, 1); /* bus */
+
+	if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
 		const char *err = lua_tolstring(L, -1, NULL);
 		fprintf(stderr, "error in async callback: %s\n", err?err:"-");
 		/* don't return an error to sd-bus, it would
 		 * propagate via sd_bus_process and terminate the
 		 * event loop */
-		ret = 0;
-	} else {
-		ret = lua_tointeger(L, -1);
+		c.ret = 0;
 	}
 
 	lua_settop(L, top);
-
-	return ret;
+	return c.ret;
 }
 
 static int lsdbus_call_async(lua_State *L)

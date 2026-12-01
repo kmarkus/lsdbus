@@ -19,6 +19,19 @@ static int object_removed(sd_bus_error *ret_error)
 }
 
 
+static int tolstring_p(lua_State *L)
+{
+	luaL_tolstring(L, 1, NULL);
+	return 1;
+}
+
+/* the error object on the top of the stack as a string, for logging */
+static const char* errstr(lua_State *L)
+{
+	const char *s = lua_tostring(L, -1);
+	return s ? s : "-";
+}
+
 /** handle a callback error.
  * This function expects the error obj on the top of the stack. It will pop it.
  */
@@ -34,9 +47,17 @@ static int handle_error(lua_State *L,
 	char name[DBUS_NAME_MAXLEN+1] = {0};
 
 	/* renders non-string error objects (e.g. tables with a
-	 * __tostring metamethod) too. The result stays on the stack
-	 * until sd_bus_error_set has copied it */
-	errmsg = luaL_tolstring(L, -1, NULL);
+	 * __tostring metamethod) too, protected as that can raise. The
+	 * result stays on the stack until sd_bus_error_set has copied it */
+	lua_pushcfunction(L, tolstring_p);
+	lua_pushvalue(L, -2);
+
+	if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+		lua_pop(L, 1);
+		lua_pushliteral(L, "error object is not convertible to a string");
+	}
+
+	errmsg = lua_tostring(L, -1);
 	message = errparse(errmsg, name, sizeof(name));
 
 	dbg("name=%s, message=%s, valid_name=%i, errmsg=%s\n",
@@ -73,56 +94,107 @@ void init_reg_vtab_user(lua_State *L)
 	lua_setfield(L, LUA_REGISTRYINDEX, REG_VTAB_USER_ARG);
 }
 
+/* how far the protected part of a vtable callback got */
+enum vt_stage {
+	VT_LOOKUP,	/* find the handler */
+	VT_ARGS,	/* convert the arguments to Lua */
+	VT_CALL,	/* call the handler */
+	VT_REPLY,	/* create the reply */
+	VT_RESULT,	/* convert the results to D-Bus */
+	VT_SEND,	/* send the reply */
+};
+
+/* argument of the protected part of a vtable callback */
+struct vt_ctx {
+	sd_bus_slot *slot;
+	const char *member;	/* method or property */
+	sd_bus_message *m;	/* call, property reply or value */
+	sd_bus_message *reply;	/* method reply, unref'ed by the caller */
+	enum vt_stage stage;
+};
+
+/* call the protected part f of a vtable callback. returns 0 if OK,
+ * otherwise the error object is on the top of the stack.
+ *
+ * A Lua error must not longjmp through the sd-bus frames (the event
+ * loop is unusable after that), and besides the handler the
+ * conversions of arguments and results can raise one too. */
+static int vt_pcall(lua_State *L, lua_CFunction f, struct vt_ctx *c)
+{
+	c->stage = VT_LOOKUP;
+	lua_pushcfunction(L, f);
+	lua_pushlightuserdata(L, c);
+	return lua_pcall(L, 1, 0, 0) != LUA_OK;
+}
+
+/* property get, protected part [ctx] */
+static int prop_get_handler_p(lua_State *L)
+{
+	const char *type;
+	struct vt_ctx *c = (struct vt_ctx*) lua_touserdata(L, 1);
+
+	if (regtab_get(L, REG_SLOT_TABLE, c->slot) != LUA_TTABLE) /* slottab */
+		return luaL_error(L, "object removed");
+
+	lua_pushfstring(L, "p#%s", c->member);
+	lua_rawget(L, -2);			                /* slottab, {type,get,set} */
+	assert(lua_type(L, -1) == LUA_TTABLE);
+
+	lua_rawgeti(L, -1, 1);				        /* slottab, {type,get,set}, type */
+	assert(lua_type(L, -1) == LUA_TSTRING);
+
+	/* stays alive in {type,get,set} */
+	type = lua_tostring(L, -1);
+	lua_pop(L, 1);						/* slottab, {type,get,set} */
+
+	lua_rawgeti(L, -1, 2);					/* slottab, {type,get,set}, get */
+	assert(lua_type(L, -1) == LUA_TFUNCTION);
+
+	regtab_get(L, REG_VTAB_USER_ARG, c->slot);              /* slottab, {type,get,set}, get, user-arg */
+
+	c->stage = VT_CALL;
+	lua_call(L, 1, 1);
+
+	c->stage = VT_RESULT;
+
+	if (msg_fromlua(L, c->m, type, -1) < 0)
+		return lua_error(L);
+
+	return 0;
+}
+
 static int prop_get_handler(sd_bus *bus,
 			    const char *path, const char *interface, const char *property,
 			    sd_bus_message *reply, void *userdata, sd_bus_error *ret_error)
 {
-	int ret, top;
-	const char *type;
+	int ret = 1, top;
 	lua_State *L = evl_cb_state(((struct vtab_ud*) userdata)->L);
+	struct vt_ctx c = {
+		.slot = sd_bus_get_current_slot(bus),
+		.member = property,
+		.m = reply,
+	};
+
+	dbg("%s, %s, %s, slot: %p", path, interface, property, c.slot);
+
 	top = lua_gettop(L);
-	sd_bus_slot *slot = sd_bus_get_current_slot(bus);
 
-	dbg("%s, %s, %s, slot: %p", path, interface, property, slot);
-
-	if (regtab_get(L, REG_SLOT_TABLE, slot) != LUA_TTABLE) { /* slottab */
-		ret = object_removed(ret_error);
-		goto out;
+	if (vt_pcall(L, prop_get_handler_p, &c)) {
+		switch (c.stage) {
+		case VT_LOOKUP:
+			ret = object_removed(ret_error);
+			break;
+		case VT_CALL:
+			ret = handle_error(L, "property get", path, interface, property, ret_error);
+			break;
+		default:
+			fprintf(stderr, "property %s get: failed to convert result: %s\n",
+				property, errstr(L));
+			sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "invalid return value");
+		}
 	}
 
-	lua_pushfstring(L, "p#%s", property);
-	ret = lua_rawget(L, -2);		                /* slottab, {type,get,set} */
-	assert(ret == LUA_TTABLE);
-
-	ret = lua_rawgeti(L, -1, 1);			        /* slottab, {type,get,set}, type */
-	assert(ret == LUA_TSTRING);
-
-	type = lua_tostring(L, -1);
-	lua_pop(L, 1);						/* slottab, {type,get,set} */
-
-	ret = lua_rawgeti(L, -1, 2);				/* slottab, {type,get,set}, get */
-	assert(ret  == LUA_TFUNCTION);
-
-	regtab_get(L, REG_VTAB_USER_ARG, slot);                 /* slottab, {type,get,set}, get, user-arg */
-
-	ret = lua_pcall(L, 1, 1, 0);
-
-	if (ret != LUA_OK) {
-		ret = handle_error(L, "property get", path, interface, property, ret_error);
-		goto out;
-	}
-
-	ret = msg_fromlua(L, reply, type, -1);
-
-	if(ret<0) {
-		fprintf(stderr, "property %s get: failed to convert result to %s: %s\n",
-			property, type, lua_tostring(L, -1));
-		sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "invalid return value");
-	}
-	ret = 1;
-out:
 	lua_settop(L, top);
-
 	return ret;
 }
 
@@ -137,58 +209,73 @@ static int prop_writeonly_get_handler(sd_bus *bus,
 }
 
 /**
+ * property set, protected part [ctx]
+ *
  * Note: sd-bus is very picky about the state of the message after
  * calling the getter. Make sure only the value is read and nothing
  * more.
  */
+static int prop_set_handler_p(lua_State *L)
+{
+	int nargs;
+	struct vt_ctx *c = (struct vt_ctx*) lua_touserdata(L, 1);
+
+	if (regtab_get(L, REG_SLOT_TABLE, c->slot) != LUA_TTABLE) /* slottab */
+		return luaL_error(L, "object removed");
+
+	lua_pushfstring(L, "p#%s", c->member);
+
+	lua_rawget(L, -2);					/* slottab, {type,get,set} */
+	assert(lua_type(L, -1) == LUA_TTABLE);
+
+	lua_rawgeti(L, -1, 3);					/* slottab, {type,get,set}, setter */
+	assert(lua_type(L, -1) == LUA_TFUNCTION);
+
+	regtab_get(L, REG_VTAB_USER_ARG, c->slot);              /* slottab, {type,get,set}, setter, user-arg */
+
+	c->stage = VT_ARGS;
+	nargs = msg_tolua(L, c->m, 0);
+
+	if (nargs<0)
+		return lua_error(L);
+
+	c->stage = VT_CALL;
+	lua_call(L, 1+nargs, 0);
+	return 0;
+}
+
 static int prop_set_handler(sd_bus *bus,
 			    const char *path, const char *interface, const char *property,
 			    sd_bus_message *value, void *userdata, sd_bus_error *ret_error)
 {
-	int ret, nargs;
+	int ret = 1, top;
 	lua_State *L = evl_cb_state(((struct vtab_ud*) userdata)->L);
-	int top = lua_gettop(L);
-	sd_bus_slot *slot = sd_bus_get_current_slot(bus);
-	(void) path, (void) interface;
+	struct vt_ctx c = {
+		.slot = sd_bus_get_current_slot(bus),
+		.member = property,
+		.m = value,
+	};
 
-	dbg("%s, %s, %s, slot: %p", path, interface, property, slot);
+	dbg("%s, %s, %s, slot: %p", path, interface, property, c.slot);
 
-	if (regtab_get(L, REG_SLOT_TABLE, slot) != LUA_TTABLE) { /* slottab */
-		ret = object_removed(ret_error);
-		goto out;
+	top = lua_gettop(L);
+
+	if (vt_pcall(L, prop_set_handler_p, &c)) {
+		switch (c.stage) {
+		case VT_LOOKUP:
+			ret = object_removed(ret_error);
+			break;
+		case VT_CALL:
+			ret = handle_error(L, "property set", path, interface, property, ret_error);
+			break;
+		default:
+			fprintf(stderr, "property %s set: failed to convert arg to Lua: %s\n",
+				property, errstr(L));
+			ret = sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "invalid arg");
+		}
 	}
 
-	lua_pushfstring(L, "p#%s", property);
-
-	ret = lua_rawget(L, -2);				/* slottab, {type,get,set} */
-	assert(ret == LUA_TTABLE);
-
-	ret = lua_rawgeti(L, -1, 3);				/* slottab, {type,get,set}, setter */
-	assert(ret == LUA_TFUNCTION);
-
-	regtab_get(L, REG_VTAB_USER_ARG, slot);                 /* slottab, {type,get,set}, setter, user-arg */
-
-	nargs = msg_tolua(L, value, 0);
-
-	if(nargs<0) {
-		fprintf(stderr, "property %s set: failed to convert arg to Lua: %s\n",
-			property, lua_tostring(L, -1));
-		ret = sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "invalid arg");
-		goto out;
-	}
-
-	ret = lua_pcall(L, 1+nargs, 0, 0);
-
-	if (ret != LUA_OK) {
-		ret = handle_error(L, "property set", path, interface, property, ret_error);
-		if (ret < 0)
-			goto out;
-	}
-
-	ret = 1;
-out:
 	lua_settop(L, top);
-
 	return ret;
 }
 
@@ -232,80 +319,103 @@ static int push_method(lua_State *L, sd_bus_slot *slot, const char* member, cons
 	return 0;
 }
 
-static int method_handler(sd_bus_message *call, void *userdata, sd_bus_error *ret_error)
+/* method call, protected part [ctx] */
+static int method_handler_p(lua_State *L)
 {
-	int ret, nargs, top;
-	sd_bus_message *reply = NULL;
+	int ret, nargs;
 	const char *result;
+	struct vt_ctx *c = (struct vt_ctx*) lua_touserdata(L, 1);
+	sd_bus_message *call = c->m;
 
-	lua_State *L = evl_cb_state(((struct vtab_ud*) userdata)->L);
-	top = lua_gettop(L);
-	sd_bus *b = sd_bus_message_get_bus(call);
-	sd_bus_slot *slot = sd_bus_get_current_slot(b);
-	const char *mem = sd_bus_message_get_member(call);
+	if (push_method(L, c->slot, c->member, &result) < 0)    /* ctx, {sig,res,hdlr}, handler, user-arg */
+		return luaL_error(L, "object removed");
 
-	if (push_method(L, slot, mem, &result) < 0)
-		return object_removed(ret_error);
-
+	c->stage = VT_ARGS;
 	nargs = msg_tolua(L, call, 0);
 
-	if(nargs<0) {
-		fprintf(stderr, "method %s: failed to convert arg to Lua: %s\n",
-			mem, lua_tostring(L, -1));
-		sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "invalid arg");
-		goto out;
-        }
+	if (nargs<0)
+		return lua_error(L);
 
-	ret = lua_pcall(L, 1+nargs, LUA_MULTRET, 0);
-
-	if (ret != LUA_OK) {
-		ret = handle_error(L, "method",
-				   sd_bus_message_get_path(call),
-				   sd_bus_message_get_interface(call),
-				   mem, ret_error);
-		lua_settop(L, top);
-		return ret;
-	}
+	c->stage = VT_CALL;
+	lua_call(L, 1+nargs, LUA_MULTRET);                      /* ctx, {sig,res,hdlr}, results... */
 
         if (!sd_bus_message_get_expect_reply(call)) {
 		dbg("no reply expected");
-		goto out;
+		return 0;
 	}
 
-        ret = sd_bus_message_new_method_return(call, &reply);
+	c->stage = VT_REPLY;
+        ret = sd_bus_message_new_method_return(call, &c->reply);
 
-        if (ret < 0) {
-		fprintf(stderr, "method %s: failed to create return message\n", mem);
-		sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "failed to create return message");
-		goto out;
-	}
+        if (ret < 0)
+		return luaL_error(L, "%s", strerror(-ret));
 
-	if (result != NULL) {
-		ret = msg_fromlua(L, reply, result, top+2);
+	c->stage = VT_RESULT;
 
-		if(ret<0) {
-			fprintf(stderr, "method %s: failed to convert result to %s: %s\n",
-				mem, result, lua_tostring(L, -1));
+	if (result != NULL && msg_fromlua(L, c->reply, result, 3) < 0)
+		return lua_error(L);
+
+	c->stage = VT_SEND;
+        ret = sd_bus_send(sd_bus_message_get_bus(call), c->reply, NULL);
+
+	if (ret < 0)
+		return luaL_error(L, "%s", strerror(-ret));
+
+	return 0;
+}
+
+static int method_handler(sd_bus_message *call, void *userdata, sd_bus_error *ret_error)
+{
+	int ret = 1, top, failed;
+	lua_State *L = evl_cb_state(((struct vtab_ud*) userdata)->L);
+	const char *mem = sd_bus_message_get_member(call);
+	struct vt_ctx c = {
+		.slot = sd_bus_get_current_slot(sd_bus_message_get_bus(call)),
+		.member = mem,
+		.m = call,
+		.reply = NULL,
+	};
+
+	top = lua_gettop(L);
+
+	failed = vt_pcall(L, method_handler_p, &c);
+	sd_bus_message_unref(c.reply);
+
+	if (failed) {
+		switch (c.stage) {
+		case VT_LOOKUP:
+			ret = object_removed(ret_error);
+			break;
+		case VT_ARGS:
+			fprintf(stderr, "method %s: failed to convert arg to Lua: %s\n",
+				mem, errstr(L));
+			sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "invalid arg");
+			break;
+		case VT_CALL:
+			ret = handle_error(L, "method",
+					   sd_bus_message_get_path(call),
+					   sd_bus_message_get_interface(call),
+					   mem, ret_error);
+			break;
+		case VT_REPLY:
+			fprintf(stderr, "method %s: failed to create return message: %s\n",
+				mem, errstr(L));
+			sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "failed to create return message");
+			break;
+		case VT_RESULT:
+			fprintf(stderr, "method %s: failed to convert result: %s\n",
+				mem, errstr(L));
 			sd_bus_error_set(ret_error, SD_BUS_ERROR_INVALID_ARGS, "invalid return value");
-			goto out_unref;
+			break;
+		case VT_SEND:
+			fprintf(stderr, "method %s: sd_bus_send failed: %s\n", mem, errstr(L));
+			sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "sending reply failed");
+			break;
 		}
 	}
 
-        ret = sd_bus_send(b, reply, NULL);
-
-	if(ret<0) {
-		fprintf(stderr, "method %s: sd_bus_send failed: %s\n", mem, strerror(-ret));
-		sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "sending reply failed");
-		goto out_unref;
-	}
-
-	/* all good */
-
-out_unref:
-	sd_bus_message_unrefp(&reply);
-out:
 	lua_settop(L, top);
-	return 1;
+	return ret;
 }
 
 #ifdef DEBUG

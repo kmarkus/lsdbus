@@ -1,4 +1,5 @@
 local lu = require("luaunit")
+local busctl = require("busctl")
 local fmt = string.format
 
 local testconfig = debug.getregistry()['lsdbus.testconfig']
@@ -52,6 +53,14 @@ local function run_peer(scenario)
    return res, table.concat(log, "\n")
 end
 
+-- run a scenario that needs busctl, skip if it is not usable
+local function run_busctl_peer(scenario)
+   if not busctl.available then lu.skip("busctl not available") end
+   local res, output = run_peer(scenario)
+   if res.skip then lu.skip(res.skip) end
+   return res, output
+end
+
 local function check_done(res, output)
    lu.assert_equals(res.done, "true", output)
    lu.assert_equals(res.exit, "0", output)
@@ -85,6 +94,30 @@ function TestCallbacks:TestLoopInCoroutine()
    local res, output = run_peer("loop_in_coroutine")
    check_done(res, output)
    lu.assert_equals(res.bad, "", output)
+end
+
+function TestCallbacks:TestNaNKeySignal()
+   local res, output = run_busctl_peer("nan_signal")
+   check_done(res, output)
+   -- the signal is dropped, the loop keeps running
+   lu.assert_equals(res.nan, "true", output)
+   lu.assert_equals(res.signals, "2", output)
+end
+
+function TestCallbacks:TestNaNKeyMethod()
+   local res, output = run_busctl_peer("nan_method")
+   check_done(res, output)
+   lu.assert_str_contains(res.nan, "invalid arg", output)
+   lu.assert_equals(res.calls, "2", output)
+end
+
+function TestCallbacks:TestRaiseInResult()
+   local res, output = run_peer("raise_in_result")
+   check_done(res, output)
+   lu.assert_equals(res.len, "org.freedesktop.DBus.Error.InvalidArgs", output)
+   lu.assert_equals(res.tostring, "org.freedesktop.DBus.Error.Failed", output)
+   lu.assert_equals(res.get, "org.freedesktop.DBus.Error.Failed", output)
+   lu.assert_equals(res.ping, "pong", output)
 end
 
 return TestCallbacks
