@@ -21,6 +21,7 @@ TestServer = require("testserver")
 TestEvSrc = require("testevsrc")
 TestJob = require("testjob")
 TestWatchName = require("testwatchname")
+TestDisconnect = require("testdisconnect")
 TestCredentials = require("testcredentials")
 TestLuaJIT = require("message_luajit")
 

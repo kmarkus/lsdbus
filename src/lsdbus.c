@@ -117,6 +117,11 @@ const char* luaL_checkservice(lua_State *L, int arg)
 	return service;
 }
 
+struct lsdbus_bus* lua_checklsdbus(lua_State *L, int index)
+{
+	return (struct lsdbus_bus*) luaL_checkudata(L, index, BUS_MT);
+}
+
 /* convenience helper from boxed lsdbus_bus to sd_bus */
 sd_bus* lua_checksdbus(lua_State *L, int index)
 {
@@ -137,6 +142,8 @@ static int lsdbus_open(lua_State *L)
 
 	lsdbus = (struct lsdbus_bus*) lua_newuserdata(L, sizeof(struct lsdbus_bus));
 	lsdbus->flags = 0;
+	lsdbus->loop = NULL;
+	lsdbus->disc_slot = NULL;
 
 	ret = open_funcs[busidx](&lsdbus->b);
 
@@ -578,11 +585,15 @@ static int lsdbus_bus_gc(lua_State *L)
 	if (lsdbus == NULL || lsdbus->b == NULL)
 		return 0;
 
+	lsdbus->disc_slot = sd_bus_slot_unref(lsdbus->disc_slot);
+
 	if ((lsdbus->flags & LSDBUS_BUS_IS_DEFAULT)) {
 		sd_bus_flush(lsdbus->b);
 		sd_bus_unref(lsdbus->b);
+		/* the default bus stays attached for other users */
+		lsdbus->loop = sd_event_unref(lsdbus->loop);
 	} else {
-		evl_cleanup(lsdbus->b);
+		evl_cleanup(lsdbus);
 		sd_bus_flush_close_unref(lsdbus->b);
 	}
 

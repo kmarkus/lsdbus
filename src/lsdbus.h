@@ -39,9 +39,12 @@
 #endif
 
 #define LSDBUS_BUS_IS_DEFAULT	0x1
+#define LSDBUS_BUS_DISCONNECTED	0x2
 
 struct lsdbus_bus {
 	sd_bus *b;
+	sd_event *loop;	/* own ref: sd_bus_close() detaches the bus from it */
+	sd_bus_slot *disc_slot;	/* sets LSDBUS_BUS_DISCONNECTED */
 	uint32_t flags;
 };
 
@@ -63,6 +66,7 @@ struct lsdbus_slot {
 #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 
 sd_bus* lua_checksdbus(lua_State *L, int index);
+struct lsdbus_bus* lua_checklsdbus(lua_State *L, int index);
 
 extern int lsdbus_vm_is_luajit;
 int push_sd_bus_error(lua_State* L, const sd_bus_error* err);
@@ -76,7 +80,7 @@ uint64_t lsdbus_optuint64(lua_State *L, int idx, uint64_t def);
 int evl_loop(lua_State *L);
 int evl_run(lua_State *L);
 int evl_exit(lua_State *L);
-void evl_cleanup(sd_bus *bus);
+void evl_cleanup(struct lsdbus_bus *lsdbus);
 
 int evl_add_signal(lua_State *L);
 int evl_add_periodic(lua_State *L);

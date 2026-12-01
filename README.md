@@ -495,6 +495,15 @@ b:run(usec)
 allows running the loop for a limited time (see `sd_event_loop(3)`,
 `sd_event_run(3)` and `sd_event_exit(3)`.)
 
+If the bus connection is lost (e.g. the bus daemon restarted),
+`b:loop()` and `b:run()` raise an `org.freedesktop.DBus.Error.Disconnected`
+error (`lsdbus.error.DISCONNECTED`, see `lsdbus.parse_err`). A lost
+connection can not be reopened: either let the error end the process
+and have the supervisor restart it, or open a new bus and set up
+everything again.
+
+**example**: [reconnect.lua](examples/reconnect.lua)
+
 Any callback can use the method `b:context()` to retrieve additional
 information which depending on the callback type may include
 
@@ -1231,10 +1240,11 @@ Of course, this can also happen if a non-default bus (open flags
 
 ### `System.Error.ENOTCONN` after exiting loop
 
-For some reason, after exiting the sd_event loop using `exit_loop`,
-the bus is disconnected and can't be used anymore. The simple
-workaround is to perform any actions requiring the bus before exiting
-the loop.
+After exiting the sd_event loop using `exit_loop`, the bus is
+disconnected and can't be used anymore: sd-bus closes a bus attached
+to an event loop when the loop exits (see
+`sd_bus_set_close_on_exit(3)`). The simple workaround is to perform
+any actions requiring the bus before exiting the loop.
 
 ## ChangeLog
 
@@ -1243,6 +1253,11 @@ the loop.
 - added `lsdbus.watch_name(bus, name, callback)`: calls `callback`
   from the event loop with the current owner of a bus name and on
   every change of it (see [Watching a bus name](#watching-a-bus-name)).
+- `b:loop()` and `b:run()` raise an
+  `org.freedesktop.DBus.Error.Disconnected` error when the bus
+  connection is lost. `b:loop()` used to keep running without the
+  bus, and `b:exit_loop()` failed with "bus not attached" (see
+  [Event loop](#event-loop)).
 - **BREAKING**: `proxy.new` with a Lua interface table raises an
   error if a method arg has no valid `direction` (`in` or `out`).
   Such args used to be left out of the call silently. Introspected

@@ -101,53 +101,105 @@ const luaL_Reg lsdbus_evsrc_m [] = {
 };
 
 
+static int evl_disconnected(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+{
+	(void)m;
+	(void)ret_error;
+	((struct lsdbus_bus*) userdata)->flags |= LSDBUS_BUS_DISCONNECTED;
+	return 0;
+}
+
+/* sd-bus dispatches this local signal when the connection is lost.
+ * the bus is then closed, but it also is when the loop exits
+ * (sd_bus_set_close_on_exit), so the state can not tell. */
+static void evl_watch_disconnect(lua_State *L, struct lsdbus_bus *lsdbus)
+{
+	int ret = sd_bus_match_signal(lsdbus->b, &lsdbus->disc_slot,
+				      NULL, "/org/freedesktop/DBus/Local",
+				      "org.freedesktop.DBus.Local", "Disconnected",
+				      evl_disconnected, lsdbus);
+	if (ret<0)
+		luaL_error(L, "failed to watch for disconnect: %s", strerror(-ret));
+}
+
 /**
  * evl_get: return event loop (and create if it doesn't exist)
  */
-sd_event* evl_get(lua_State *L, sd_bus *bus)
+sd_event* evl_get(lua_State *L, struct lsdbus_bus *lsdbus)
 {
 	int ret;
 	sd_event *loop;
 
-	loop = sd_bus_get_event(bus);
+	/* sd_bus_close() on disconnect detaches the bus, so keep using
+	 * the loop it was attached to instead of creating a new one */
+	if (lsdbus->loop)
+		return lsdbus->loop;
 
-	if (loop)
-		goto out;
+	/* default buses are shared: another lsdbus object may have
+	 * attached it already */
+	loop = sd_bus_get_event(lsdbus->b);
+
+	if (loop) {
+		lsdbus->loop = sd_event_ref(loop);
+		evl_watch_disconnect(L, lsdbus);
+		return loop;
+	}
 
 	ret = sd_event_new(&loop);
 
 	if (ret<0)
 		luaL_error(L, "failed to create sd_event_loop: %s", strerror(-ret));
 
-	ret = sd_bus_attach_event(bus, loop, SD_EVENT_PRIORITY_NORMAL);
+	ret = sd_bus_attach_event(lsdbus->b, loop, SD_EVENT_PRIORITY_NORMAL);
+
+	if (ret<0) {
+		sd_event_unref(loop);
+		luaL_error(L, "failed to attach bus to event loop: %s", strerror(-ret));
+	}
+
+	lsdbus->loop = loop;
+	evl_watch_disconnect(L, lsdbus);
+
+	/* a lost connection can not be reopened: end the loop */
+	ret = sd_bus_set_exit_on_disconnect(lsdbus->b, 1);
 
 	if (ret<0)
-		luaL_error(L, "failed to attach bus to event loop: %s", strerror(-ret));
+		luaL_error(L, "failed to set exit on disconnect: %s", strerror(-ret));
 
-out:
 	return loop;
 }
 
-void evl_cleanup(sd_bus *bus)
+void evl_cleanup(struct lsdbus_bus *lsdbus)
 {
-	sd_event *loop = sd_bus_get_event(bus);
+	if (lsdbus->loop == NULL)
+		return;
 
-	if (loop) {
-		int ret = sd_bus_detach_event(bus);
+	if (sd_bus_get_event(lsdbus->b) == lsdbus->loop) {
+		int ret = sd_bus_detach_event(lsdbus->b);
 		assert(ret >= 0);
 		(void)ret;
-		sd_event_unref(loop);
 	}
 
+	lsdbus->loop = sd_event_unref(lsdbus->loop);
+}
+
+/* raise if the bus connection is lost. depending on the libsystemd
+ * version, the loop then returns an error or the exit code. */
+static void evl_check_disconnect(lua_State *L, struct lsdbus_bus *lsdbus)
+{
+	if (lsdbus->flags & LSDBUS_BUS_DISCONNECTED)
+		luaL_error(L, "%s|bus connection lost", SD_BUS_ERROR_DISCONNECTED);
 }
 
 int evl_loop(lua_State *L)
 {
 	int ret;
-	sd_bus *b = lua_checksdbus(L, 1);
-	sd_event *loop = evl_get(L, b);
+	struct lsdbus_bus *lsdbus = lua_checklsdbus(L, 1);
+	sd_event *loop = evl_get(L, lsdbus);
 
 	ret = sd_event_loop(loop);
+
+	evl_check_disconnect(L, lsdbus);
 
 	if(ret<0)
 		luaL_error(L, "sd_event_loop exited with error %s", strerror(-ret));
@@ -160,12 +212,14 @@ int evl_run(lua_State *L)
 	int ret;
 	uint64_t usec;
 
-	sd_bus *b = lua_checksdbus(L, 1);
-	sd_event *loop = evl_get(L, b);
+	struct lsdbus_bus *lsdbus = lua_checklsdbus(L, 1);
+	sd_event *loop = evl_get(L, lsdbus);
 
 	usec = lsdbus_optuint64(L, 2, 0);
 
 	ret = sd_event_run(loop, usec);
+
+	evl_check_disconnect(L, lsdbus);
 
 	if(ret<0)
 		luaL_error(L, "sd_event_run exited with error %s", strerror(-ret));
@@ -177,8 +231,7 @@ int evl_run(lua_State *L)
 
 int evl_get_fd(lua_State *L)
 {
-	sd_bus *b = lua_checksdbus(L, 1);
-	sd_event *loop = evl_get(L, b);
+	sd_event *loop = evl_get(L, lua_checklsdbus(L, 1));
 	lua_pushinteger(L, sd_event_get_fd(loop));
 	return 1;
 }
@@ -187,12 +240,13 @@ int evl_get_fd(lua_State *L)
 int evl_exit(lua_State *L)
 {
 	int ret, code;
-	sd_bus *b;
 	sd_event *loop;
+	struct lsdbus_bus *lsdbus = lua_checklsdbus(L, 1);
 
-	b = lua_checksdbus(L, 1);
 	code = luaL_optinteger(L, 2, 0);
-	loop = sd_bus_get_event(b);
+
+	/* a shared default bus may have been attached by another object */
+	loop = lsdbus->loop ? lsdbus->loop : sd_bus_get_event(lsdbus->b);
 
 	if (loop == NULL)
 		luaL_error(L, "failed to exit loop: bus not attached");
@@ -238,11 +292,10 @@ int evl_add_signal(lua_State *L)
 	sigset_t ss;
 	sd_event_source *source, **sourcep;
 
-	sd_bus *b = lua_checksdbus(L, 1);
 	sig = luaL_checkinteger(L, 2);
 	luaL_checktype(L, 3, LUA_TFUNCTION);
 
-	sd_event *loop = evl_get(L, b);
+	sd_event *loop = evl_get(L, lua_checklsdbus(L, 1));
 
 	dbg("adding signal %d", sig);
 
@@ -341,7 +394,6 @@ int evl_add_periodic(lua_State *L)
 		luaL_error(L, "too many arguments");
 	}
 
-	sd_bus *b = lua_checksdbus(L, 1);
 	uint64_t period = lsdbus_checkuint64(L, 2);
 	luaL_argcheck(L, period > 0, 2, "period must be > 0");
 	usec = period;
@@ -354,7 +406,7 @@ int evl_add_periodic(lua_State *L)
 	/* drop the enabled arg (if any), the stack is used further down */
 	lua_settop(L, 4);
 
-	sd_event *loop = evl_get(L, b);
+	sd_event *loop = evl_get(L, lua_checklsdbus(L, 1));
 
 	if(!loop)
 		luaL_error(L, "bus has no loop");
@@ -422,12 +474,11 @@ int evl_add_io(lua_State *L)
 	uint32_t events;
 	sd_event_source *source, **sourcep;
 
-	sd_bus *b = lua_checksdbus(L, 1);
 	fd = luaL_checkinteger(L, 2);
 	events = luaL_checkinteger(L, 3);
 	luaL_checktype(L, 4, LUA_TFUNCTION);
 
-	sd_event *loop = evl_get(L, b);
+	sd_event *loop = evl_get(L, lua_checklsdbus(L, 1));
 
 	ret = sd_event_add_io(loop, &source, fd, events, evl_io_callback, L);
 
@@ -487,13 +538,12 @@ int evl_add_child(lua_State *L)
 	pid_t pid;
 	sigset_t ss;
 	sd_event_source *source, **sourcep;
-	sd_bus *bus = lua_checksdbus(L, 1);
 
 	pid = luaL_checkinteger(L, 2);
 	options = luaL_checkinteger(L, 3);
 	luaL_checktype(L, 4, LUA_TFUNCTION);
 
-	sd_event *loop = evl_get(L, bus);
+	sd_event *loop = evl_get(L, lua_checklsdbus(L, 1));
 
 	if (sigemptyset(&ss) < 0 || sigaddset(&ss, SIGCHLD))
 		luaL_error(L, "sigemptyset/sigaddset failed: %m");
