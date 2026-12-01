@@ -44,6 +44,7 @@ APIs:
         - [Event loop](#event-loop)
         - [Registering Interfaces: Properties, Methods and Signal](#registering-interfaces-properties-methods-and-signal)
         - [D-Bus signal matching and callbacks](#d-bus-signal-matching-and-callbacks)
+        - [Watching a bus name](#watching-a-bus-name)
         - [Periodic callbacks](#periodic-callbacks)
         - [Long running jobs](#long-running-jobs)
         - [Unix Signal callbacks](#unix-signal-callbacks)
@@ -598,6 +599,50 @@ b:loop()
 
 **examples**: [mon-signal.lua](examples/mon-signal.lua), [properties-changed.lua](examples/properties-changed.lua), [mini-client.lua](examples/mini-client.lua)
 
+#### Watching a bus name
+
+```lua
+function callback(bus, name, owner)
+  -- owner is the unique name of the owner or nil
+end
+
+slot = lsdbus.watch_name(bus, name, callback)
+```
+
+Calls `callback` with the current owner of `name` and then whenever
+the owner changes. `owner` is the unique name (e.g. `:1.42`) of the
+owner, or `nil` if the name has none (e.g. after it was released).
+This is similar to GDBus `g_bus_watch_name`.
+
+All calls, the first one included, come from the event loop:
+`watch_name` returns before `callback` has been called, and the loop
+(`bus:loop()` or `bus:run()`) must run for the watch to report
+anything.
+
+It first subscribes to the `NameOwnerChanged` signal for this name,
+then queries the current owner with an asynchronous `GetNameOwner`
+call and ignores the signal until the reply has been handled. The
+bus delivers messages to a connection in order, so the reply
+reflects every change signalled before it: such changes are folded
+into the first call, and no change is lost. Only signals sent by the
+bus itself count. If the query fails (other than with
+`NameHasNoOwner`), the watch ends: `callback` is never called, and
+the error is raised in the format of `lsdbus.throw` into the event
+loop, which prints it to stderr. The slot stays valid, to be unref'ed
+or collected as usual. An error raised by `callback` is printed the
+same way and does not end the watch.
+
+> **Note**: the watch lasts as long as the returned slot. Hold a
+> reference to it, or the slot is garbage collected and the callback
+> is no longer called. Once the slot is unref'ed or collected, the
+> callback is not called again, not even for a query still pending.
+
+> **Note**: a failed query ends the watch with nothing but the event
+> loop's error output, e.g. `NoReply` if the bus' method call timeout
+> (`bus:set_method_call_timeout`) is too short for the query.
+
+**example**: [watch-name.lua](examples/watch-name.lua)
+
 #### Periodic callbacks
 
 ```lua
@@ -862,6 +907,7 @@ local vt = lsdb.server.new(b, "/my/path", interface, vt_errhdl)
 | `lsdbus.xml_fromfile(file)`        | parse a D-Bus XML file and return as Lua table                 |
 | `lsdbus.xml_fromstr(str)`          | parse a D-Bus XML string and return as Lua table               |
 | `lsdbus.find_intf(node, interface` | find and return `interface` in the introspection table         |
+| `lsdbus.watch_name(bus, name, cb)` | report the owner of `name` and its changes to `cb` (slot)      |
 | `lsdbus.tovariant(value)`          | encode an arbitrary Lua data structure into a lsdb variant table |
 | `lsdbus.tovariant2(value)`         | like above, but just return the value, not the typestr         |
 
@@ -1041,7 +1087,8 @@ See section [Long running jobs](#long-running-jobs) for details.
 ### slots
 
 `slot` (`sd_bus_slot`) objects are returned by `match`,
-`match_signal`, `server.new` and `call_async` calls.
+`match_signal`, `server.new`, `call_async` and `lsdbus.watch_name`
+calls.
 
 | Method    | Description                               |
 |-----------|-------------------------------------------|
@@ -1193,6 +1240,9 @@ the loop.
 
 (only API changes)
 
+- added `lsdbus.watch_name(bus, name, callback)`: calls `callback`
+  from the event loop with the current owner of a bus name and on
+  every change of it (see [Watching a bus name](#watching-a-bus-name)).
 - **BREAKING**: `proxy.new` with a Lua interface table raises an
   error if a method arg has no valid `direction` (`in` or `out`).
   Such args used to be left out of the call silently. Introspected

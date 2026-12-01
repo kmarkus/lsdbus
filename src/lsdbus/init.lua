@@ -139,6 +139,86 @@ function lsdbus.find_proxy(bus, s, p, i)
    return false, cands
 end
 
+-- Handles the GetNameOwner reply of watch_name. The call keeps this
+-- handler alive and w keeps the call, so the handler reaches the
+-- watch (slot and w) only through the weak table ref, or it would keep
+-- both alive. It lives outside watch_name so that it can not capture w.
+local function watch_name_reply(ref, bus, name, callback, res, err)
+   local slot, w = ref.slot, ref.w
+   -- the watch has ended: collected (slot is nil), or unref'ed, which
+   -- removes the slot's metatable
+   if not getmetatable(slot) then return end
+   if res ~= '__error__' then
+      w.owner = res
+   elseif err[1] ~= lsdbus.error.NAME_HAS_NO_OWNER then
+      -- there is no owner to start from: w.query stays set, so the
+      -- match ignores every signal, and the slot stays the caller's
+      lsdbus.throw(err[1], "GetNameOwner %s: %s", name, err[2])
+   end
+   w.query = nil
+   callback(bus, name, w.owner)
+end
+
+local weak = { __mode = 'v' }
+
+--- Watch the owner of a bus name.
+-- Calls callback(bus, name, owner) with the current owner and then on
+-- every change of it. owner is the unique name of the owner, or nil if
+-- the name has none. All calls, the first one included, come from the
+-- event loop, so it must run for the watch to report anything. If the
+-- owner can not be queried (other than NameHasNoOwner), callback is
+-- never called and the error is raised in the event loop; the slot
+-- stays valid.
+-- @param bus bus connection
+-- @param name bus name to watch
+-- @param callback function(bus, name, owner)
+-- @return match slot, the watch ends when it is unref'ed or collected
+function lsdbus.watch_name(bus, name, callback)
+   assert(type(name)=='string', "missing or invalid name arg")
+   assert(type(callback)=='function', "missing or invalid callback arg")
+
+   -- the watch's state: the current owner and, until its reply has
+   -- been handled, the GetNameOwner call (query). Only the match
+   -- callback holds it, so the call ends with the watch.
+   local w = {}
+
+   -- arg0 and sender spare wake-ups for other names and senders
+   local match = fmt("type='signal',sender='org.freedesktop.DBus',"..
+		     "path='/org/freedesktop/DBus',interface='org.freedesktop.DBus',"..
+		     "member='NameOwnerChanged',arg0='%s'", name)
+
+   local slot = bus:match(match, function(_, sender, _, _, _, _, _, new_owner)
+      -- the match's sender= is no protection: the bus applies it only
+      -- to broadcasts, and sd-bus does not check a well-known sender
+      -- itself. A NameOwnerChanged sent to this connection directly,
+      -- or delivered for another match, would reach here from any
+      -- peer. The bus sets sender, so this check can not be faked.
+      if sender ~= 'org.freedesktop.DBus' then return end
+      -- the bus delivers in order, so the query reply reflects every
+      -- change signalled before it
+      if w.query then return end
+      w.owner = new_owner ~= "" and new_owner or nil
+      callback(bus, name, w.owner)
+   end)
+
+   local ref = setmetatable({ slot = slot, w = w }, weak)
+   local function on_reply(_, res, err)
+      watch_name_reply(ref, bus, name, callback, res, err)
+   end
+
+   -- query only after subscribing, so no change in between is lost
+   local ok, query = pcall(bus.call_async, bus, on_reply, 'org.freedesktop.DBus',
+			   '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+			   'GetNameOwner', 's', name)
+   if not ok then
+      slot:unref()
+      error(query, 0)
+   end
+   w.query = query
+
+   return slot
+end
+
 -- backwards compat
 lsdbus.tovariant = common.tovariant
 lsdbus.tovariant2 = common.tovariant2
