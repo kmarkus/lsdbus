@@ -3,6 +3,14 @@ cmake_minimum_required(VERSION 3.20)
 project(sdbus-lua VERSION 0.0.1 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 
+# without a build type the compiler gets no optimization flag at all.
+# not when C flags are given (CFLAGS, -D or a toolchain file, e.g.
+# Yocto): the build type's flags would override them
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES
+    AND "${CMAKE_C_FLAGS}" STREQUAL "")
+  set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "build type" FORCE)
+endif()
+
 include(GNUInstallDirs)
 
 find_package(PkgConfig REQUIRED)
