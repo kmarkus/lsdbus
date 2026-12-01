@@ -121,6 +121,41 @@ function TestVtab:TestErrorHandler()
    vt:unref()
 end
 
+-- plumbing API: the slot keeps the vtable table alive, which is the
+-- first argument of its handlers
+function TestVtab:TestRawVtabUserArg()
+   local own_bus = { default='new', default_system='system', default_user='user' }
+   local bus = own_bus[testconf.bus] or testconf.bus
+   local srv, cli = lsdb.open(bus), lsdb.open(bus)
+
+   local f = assert(io.open("/proc/self/stat"))
+   local name = fmt("lsdbus.test.vtab%d", f:read("*n"))
+   f:close()
+   srv:request_name(name)
+
+   local slot = srv:add_object_vtable("/raw", {
+      name="a.b",
+      methods={
+	 Who={ sig="", res="s", names="", handler=function(vt) return type(vt) end },
+      },
+   })
+   collectgarbage(); collectgarbage()
+
+   local res
+   local call = cli:call_async(function(_, x) res = x end, name, "/raw", "a.b", "Who")
+
+   for _=1,1000 do
+      if res then break end
+      srv:run(1000)
+      cli:run(1000)
+   end
+
+   call:unref()
+   slot:unref()
+   srv:release_name(name)
+   lu.assert_equals(res, "table")
+end
+
 -- member names that are no strings, also via the plumbing API
 function TestVtab:TestRegObjInvalidMemberName()
    local function hdlr() end

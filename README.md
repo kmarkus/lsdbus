@@ -1262,6 +1262,9 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- the slot returned by `bus:add_object_vtable` keeps its vtable
+  table alive. The handlers got `nil` instead of that table once it
+  had been collected.
 - an error handler of `lsdbus.server.new` that returns no longer
   turns a failed call into a successful one: the original error
   propagates, unless the handler raises another one. `vt:call`,

@@ -951,7 +951,13 @@ reg_vtab:
 	regtab_store(L, REG_SLOT_TABLE, slot, -1);
 	luaL_unref(L, LUA_REGISTRYINDEX, slotref);
 
-	return lsdbus_slot_push(L, slot, LSDBUS_SLOT_TYPE_VTAB);
+	lsdbus_slot_push(L, slot, LSDBUS_SLOT_TYPE_VTAB);
+
+	/* REG_VTAB_USER_ARG is weak, as the user arg may refer to the
+	 * slot (lsdbus.server does). the slot keeps it alive instead */
+	lua_pushvalue(L, 3);
+	lua_setuservalue(L, -2);
+	return 1;
 fail:
 	luaL_unref(L, LUA_REGISTRYINDEX, slotref);
 	vtable_free(vt);
