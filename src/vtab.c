@@ -974,10 +974,10 @@ int lsdbus_emit_signal(lua_State *L)
 		goto out;
 
 	if (sig) {
-		ret = msg_fromlua(L, message, sig, 6);
+		ret = msg_fromlua_pcall(L, message, sig, 6);
 
 		if (ret < 0) {
-			/* error message pushed by msg_fromlua */
+			/* error pushed by msg_fromlua_pcall */
 			sd_bus_message_unref(message);
 			return lua_error(L);
 		}

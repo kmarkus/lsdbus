@@ -1085,3 +1085,52 @@ int msg_tolua(lua_State *L, sd_bus_message* m, int raw)
 	lua_pop(L, 3);
 	return lua_gettop(L) - nargs;
 }
+
+struct fromlua_ctx {
+	sd_bus_message *m;
+	const char *types;
+	int stpos;
+};
+
+static int msg_fromlua_p(lua_State *L)
+{
+	struct fromlua_ctx *c = (struct fromlua_ctx*) lua_touserdata(L, -1);
+
+	lua_pop(L, 1);
+
+	if (msg_fromlua(L, c->m, c->types, c->stpos) < 0)
+		return lua_error(L);
+
+	/* the values below stpos */
+	return lua_gettop(L);
+}
+
+/**
+ * msg_fromlua_pcall - msg_fromlua in a protected call
+ *
+ * The conversion calls metamethods of the values and allocates
+ * memory. A Lua error raised by that is returned like a failed
+ * conversion. For callers outside of a protected call, which would
+ * leak m otherwise.
+ *
+ * Parameters and return value are those of msg_fromlua. In case of
+ * error, the error object is the only value left on the stack.
+ */
+int msg_fromlua_pcall(lua_State *L, sd_bus_message *m, const char *types, int stpos)
+{
+	int top = lua_gettop(L);
+	struct fromlua_ctx c = { .m = m, .types = types, .stpos = lua_absindex(L, stpos) };
+
+	/* called with the whole stack, to keep the positions in the
+	 * error messages those of the caller's arguments. a light C
+	 * function with the context as extra last argument: a closure
+	 * would be allocated on every call */
+	lua_pushcfunction(L, msg_fromlua_p);
+	lua_insert(L, 1);
+	lua_pushlightuserdata(L, &c);
+
+	if (lua_pcall(L, top + 1, LUA_MULTRET, 0) != LUA_OK)
+		return -1;
+
+	return 1;
+}

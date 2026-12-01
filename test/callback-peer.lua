@@ -319,6 +319,42 @@ function scenarios.raise_in_result()
    obj:unref()
 end
 
+-- an argument whose conversion raises must not leak the message: it
+-- holds a reference to the bus, and a default bus is closed (and its
+-- name released) only when the last reference to it is gone
+function scenarios.raise_in_arg()
+   local default = { new='default', user='default_user', system='default_system' }
+   local name = S.name .. ".arg"
+   local raise_len = setmetatable({}, { __len=function() error("boom") end })
+
+   local function owned()
+      return (cli:call('org.freedesktop.DBus', '/', 'org.freedesktop.DBus',
+		       'GetNameOwner', 's', name))
+   end
+
+   do
+      local b = lsdb.open(default[bus] or bus)
+      b:request_name(name)
+      out("owned", owned())
+      out("call", (pcall(b.call, b, name, S.path, S.intf, 'M', 'ai', raise_len)))
+      out("call_async", (pcall(b.call_async, b, function() end,
+			       name, S.path, S.intf, 'M', 'ai', raise_len)))
+      out("emit_signal", (pcall(b.emit_signal, b, S.path, S.intf, 'Sig', 'ai', raise_len)))
+      out("testmsg", (pcall(b.testmsg, b, 'ai', raise_len)))
+   end
+
+   collectgarbage(); collectgarbage()
+
+   -- the bus daemon may see our call before the disconnect
+   local released
+   for _=1,100 do
+      released = not owned()
+      if released then break end
+      cli:run(10*1000)
+   end
+   out("released", released)
+end
+
 if not scenarios[scenario] then
    error(fmt("unknown scenario %s", tostring(scenario)))
 end

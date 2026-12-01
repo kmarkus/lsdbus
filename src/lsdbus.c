@@ -187,7 +187,7 @@ static int __lsdbus_bus_call(lua_State *L, int raw)
 			   __func__, strerror(-ret));
 
 	if (types != NULL) {
-		ret = msg_fromlua(L, m, types, 7);
+		ret = msg_fromlua_pcall(L, m, types, 7);
 
 		if (ret<0)
 			goto out;
@@ -444,10 +444,10 @@ static int lsdbus_call_async(lua_State *L)
 			   __func__, strerror(-ret));
 
 	if (types != NULL) {
-		ret = msg_fromlua(L, m, types, 8);
+		ret = msg_fromlua_pcall(L, m, types, 8);
 
 		if (ret<0) {
-			/* error message pushed by msg_fromlua */
+			/* error pushed by msg_fromlua_pcall */
 			sd_bus_message_unref(m);
 			return lua_error(L);
 		}
@@ -491,7 +491,7 @@ static int __lsdbus_testmsg(lua_State *L, int raw)
 			   __func__, strerror(-ret));
 
 	if (types!= NULL)
-		ret = msg_fromlua(L, m, types, 3);
+		ret = msg_fromlua_pcall(L, m, types, 3);
 
 	if (ret<0)
 		goto out;
