@@ -4,6 +4,13 @@ local fmt = string.format
 
 local testconfig = debug.getregistry()['lsdbus.testconfig']
 
+-- exiting the loop closes the bus: not the shared default bus, which
+-- later tests use
+local own_bus = { default='new', default_system='system', default_user='user' }
+local function open_own()
+   return lsdb.open(own_bus[testconfig.bus] or testconfig.bus)
+end
+
 --- lost bus connections: each test starts a private dbus-daemon,
 --- runs a peer process on it (disconnect-peer.lua or an example),
 --- kills the daemon and checks what the peer reports.
@@ -112,9 +119,15 @@ local function scenario(name, sig)
    return res, p:output()
 end
 
--- the socket path of the daemon, unique per test
+-- the socket path of the daemon, unique per test. in a private dir:
+-- a removed os.tmpname() path could be taken by another user
+local sockdir
 function TestDisconnect:setup()
-   sock = os.tmpname()
+   local f = io.popen("mktemp -d")
+   sockdir = f:read("*l")
+   f:close()
+   lu.assert_not_nil(sockdir, "mktemp -d failed")
+   sock = sockdir .. "/bus"
 end
 
 function TestDisconnect:teardown()
@@ -125,6 +138,8 @@ function TestDisconnect:teardown()
    peer = nil
    if daemon_pid then stop_daemon("KILL") end
    if sock then os.remove(sock) end
+   if sockdir then os.remove(sockdir) end
+   sock, sockdir = nil, nil
 end
 
 function TestDisconnect:TestLoopRaises()
@@ -209,7 +224,7 @@ end
 -- sd-bus closes the bus then too
 function TestDisconnect:TestExitLoopNotDisconnect()
    for _=1,10 do
-      local b = lsdb.open('new')
+      local b = open_own()
       local ticks = 0
       local per = b:add_periodic(10*1000, 1, function()
 	 ticks = ticks + 1
@@ -225,7 +240,7 @@ end
 
 -- a loop that exited can not run again: say so, not a stale errno
 function TestDisconnect:TestLoopAfterExitRaises()
-   local b = lsdb.open('new')
+   local b = open_own()
    local per = b:add_periodic(10*1000, 1, function() b:exit_loop() end)
    b:loop()
    for _,f in ipairs{ b.loop, b.run } do
