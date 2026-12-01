@@ -24,7 +24,8 @@ APIs:
 - callbacks for **Unix signals**, D-Bus **signal matching**, **IO**
   (fd), **periodic timers**, **child pid**
 - robust **error handling** and resource management
-- **command-line** tools: `lsdb-mon`, `lsdb-info`, `lsdb-call` and `lsdb-prop`
+- **command-line** tools: `lsdb-mon`, `lsdb-info`, `lsdb-call`,
+  `lsdb-prop` and `lsdb-emit`
 
 <!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->
 **Table of Contents**
@@ -105,22 +106,25 @@ To run the tests, install `lua-unit` (debian package, luarocks) or
 directly from source
 [`luaunit`](https://github.com/bluebird75/luaunit.git)
 
-Not required by the lsdbus core, but used by tools and examples
-[uutils](https://github.com/kmarkus/uutils.git)
+Not required by the lsdbus core, but by the tools and examples:
+[uutils](https://github.com/kmarkus/uutils.git), which provides the
+modules `utils`, `prettytable` and `ansicolors`.
 
 **XML backend options**
 
 `lsdbus` can parse D-Bus introspection XML using one of two backends,
 selected at build time:
 
-| CMake option     | Default | Requires               | Description                              |
-|------------------|---------|------------------------|------------------------------------------|
-| `-DUSE_MXML=ON`  | ON      | `libmxml-dev`          | C library (mxml); faster, no runtime dep |
-| `-DUSE_EXPAT=ON` | OFF     | `lua-expat` at runtime | Pure Lua via `lxp.lom`; no C dependency  |
+| CMake option     | Default | Requires               | Description                             |
+|------------------|---------|------------------------|-----------------------------------------|
+| `-DUSE_MXML=ON`  | ON      | `libmxml-dev`          | C library (mxml), linked in; faster     |
+| `-DUSE_EXPAT=ON` | OFF     | `lua-expat` at runtime | Pure Lua via `lxp.lom`; no C dependency |
 
 If both are enabled, mxml takes priority. If neither is enabled,
 `lsdbus.xml_fromstr` and `lsdbus.xml_fromfile` are not available.
 `lsdbus.xml_backend` is `"mxml"`, `"expat"`, or `nil` at runtime.
+`USE_EXPAT` installs the module `lsdbus.expat`, which is used if mxml is
+not built in and `lua-expat` can be loaded.
 
 ```sh
 # build with luaexpat instead of mxml:
@@ -312,6 +316,10 @@ it and converts it back to Lua (the example below uses the small
   permits identifying the original type after the conversion to
   Lua. This can be useful in corner cases where the Lua representation
   is not unique (empty arrays vs. dictionaries).
+- the 64 bit integers `x` and `t` are Lua integers on Lua 5.3 and
+  later, where a `t` value of 2^63 or more reads back as a negative
+  number. On Lua 5.1 and 5.2 numbers are doubles: values beyond 2^53
+  lose precision (LuaJIT: see below).
 - a *file descriptor* in the results of `bus:call` (and thus of the
   proxy calls) is a duplicate that belongs to the caller, which must
   close it (e.g. with `posix.unistd.close` of luaposix), also if it
@@ -745,7 +753,7 @@ local sig = b:add_signal(lsdb.SIGINT, callback)
 ```
 
 The lsdbus module defines the following constants `SIGINT`, `SIGTERM`,
-`SIGUSR1`, `SIGUSR2`.
+`SIGUSR1`, `SIGUSR2`, `SIGHUP`.
 
 **examples**: [mini-server.lua](examples/mini-server.lua), [maxi-server.lua](examples/maxi-server.lua), [periodic.lua](examples/periodic.lua)
 
@@ -968,9 +976,9 @@ The `proxy:SetAV` uses the tovariant functions internally.
 | `open, ready = bus:state()`                                                   | see `sd_bus_is_open` and `sd_bus_is_ready`   |
 | `slot = bus:match_signal(sender, path, intf, member, callback, raw)`          | see `sd_bus_add_match(3)`                    |
 | `slot = bus:match(match_expr, handler, raw)`                                  | see `sd_bus_add_match(3)`                    |
-| `bus:emit_properties_changed(propA, propB...)`                                | see `sd_bus_emit_properties_changed(3)`      |
+| `bus:emit_properties_changed(path, intf, propA, propB...)`                    | see `sd_bus_emit_properties_changed(3)`      |
 | `bus:emit_signal(path, intf, member, typestr, args...)`                       | see `sd_bus_emit_signal(3)`                  |
-| `evsrc = bus:add_signal(SIGNAL)`                                              | see `sd_event_add_signal(3)`                 |
+| `evsrc = bus:add_signal(SIGNAL, callback)`                                    | see `sd_event_add_signal(3)`                 |
 | `evsrc = bus:add_periodic(period, accuracy, callback)`                        | see `sd_event_add_time_relative(3)`          |
 | `evsrc = bus:add_io(fd, mask, callback)`                                      | see `sd_event_add_io(3)`                     |
 | `evsrc = bus:add_child(pid, options, callback)`                               | see `sd_event_add_child(3)`                  |
@@ -993,8 +1001,8 @@ The `proxy:SetAV` uses the tovariant functions internally.
 - `lsdb.open` accepts an optional string parameter to indicate which
   bus to open:
     - `new` (`sd_bus_open`)
-    - `system` (`sd_bus_system`)
-    - `user` (`sd_bus_user`)
+    - `system` (`sd_bus_open_system`)
+    - `user` (`sd_bus_open_user`)
     - `default` (`sd_bus_default`)
     - `default_system` (`sd_bus_default_system`)
     - `default_user` (`sd_bus_default_user`)
@@ -1028,7 +1036,7 @@ The `proxy:SetAV` uses the tovariant functions internally.
 | `prxy:callt(method, ARGTAB, av)`               | call a method with a table of arguments               |
 | `prxy:calltt(method, ARGTAB, av)`              | like `callt`, but returns a result table              |
 | `prxy:callttAV(method, ARGTAB)`                | alias for `calltt(method, ARGTAB, true)`              |
-| `prxy:call_async(method, callback, ARGTAB)`    | call a method asynchronously (returns slot)           |
+| `prxy:call_async(method, callback, arg0, ...)` | call a method asynchronously (returns slot)           |
 | `prxy:callr(method, arg0, ...)`                | raw call, will not unpack variants                    |
 | `prxy:callrt(method, ARGTAB, av)`              | like `callt`, but will not unpack variants            |
 | `prxy:Get(name)`                               | get a properties value                                |
@@ -1093,7 +1101,7 @@ The `proxy:SetAV` uses the tovariant functions internally.
   function which accepts the property name and property table and
   returns true or false depending on whether the property shall be
   included in the `PropertiesChanged` signal or not.
-- the vtable slot (`srv.slot`) is garbage collected which will remove
+- the vtable slot (`srv._slot`) is garbage collected which will remove
   the respective D-Bus interface. Call `srv:unref()` to explicitly
   remove the interface.
 
@@ -1160,7 +1168,7 @@ local evsrc <close> = b:add_io(fd, lsdbus.EPOLLIN, cb)
 The fourth parameter of `lsdbus.proxy.new` is typically a string
 interface name, whose XML is then retrieved using the standard D-Bus
 introspection interfaces and converted to a Lua representation using
-`lsdb.xml_fromstr(xml)`. It is available as `proxy.intf`.
+`lsdb.xml_fromstr(xml)`. It is available as `proxy._intf`.
 
 However, if introspection is not available, this Lua interface table
 can be manually specified and provided directly as the fourth

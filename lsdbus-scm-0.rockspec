@@ -20,6 +20,10 @@ dependencies = {
    "luaexpat >= 1.3.0",  -- default XML backend, unused when built USE_MXML=ON
 }
 
+-- The lsdb-* tools additionally need the modules utils, prettytable and
+-- ansicolors of uutils (https://github.com/kmarkus/uutils), which is not
+-- a dependency of the library.
+
 external_dependencies = {
    LIBSYSTEMD = { header = "systemd/sd-bus.h" }
 }
