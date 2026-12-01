@@ -240,7 +240,7 @@ void push_string_or_nil(lua_State *L, const char* s)
 static int __signal_callback(sd_bus_message *m, void *userdata, int raw)
 {
 	int ret, nargs, top;
-	lua_State *L = (lua_State*) userdata;
+	lua_State *L = evl_cb_state(userdata);
 	sd_bus *b = sd_bus_message_get_bus(m);
 	sd_bus_slot *slot = sd_bus_get_current_slot(b);
 
@@ -309,7 +309,8 @@ static int lsdbus_match_signal(lua_State *L)
 	luaL_checktype(L, 6, LUA_TFUNCTION);
 
 	ret = sd_bus_match_signal(b, &slot, sender, path, intf, memb,
-				  lua_toboolean(L, 7) ? signal_callback_raw : signal_callback, L);
+				  lua_toboolean(L, 7) ? signal_callback_raw : signal_callback,
+				  evl_cb_userdata(L));
 
 	if (ret<0)
 		luaL_error(L, "failed to install signal match rule: %s", strerror(-ret));
@@ -330,7 +331,8 @@ static int lsdbus_match(lua_State *L)
 	luaL_checktype(L, 3, LUA_TFUNCTION);
 
 	ret = sd_bus_add_match(b, &slot, match,
-			       lua_toboolean(L, 4) ? signal_callback_raw : signal_callback, L);
+			       lua_toboolean(L, 4) ? signal_callback_raw : signal_callback,
+			       evl_cb_userdata(L));
 
 	if (ret<0)
 		luaL_error(L, "failed to install match rule: %s", strerror(-ret));
@@ -346,7 +348,7 @@ static int method_callback(sd_bus_message *m, void *userdata, sd_bus_error *ret_
 {
 	(void)ret_error;
 	int ret, nargs, top;
-	lua_State *L = (lua_State*) userdata;
+	lua_State *L = evl_cb_state(userdata);
 	sd_bus *b = sd_bus_message_get_bus(m);
 	sd_bus_slot *slot = sd_bus_get_current_slot(b);
 
@@ -438,7 +440,7 @@ static int lsdbus_call_async(lua_State *L)
 		luaL_error(L, "%s: failed to get call timeout: %s", __func__, strerror(-ret));
 	}
 
-	ret = sd_bus_call_async(b, &slot, m, method_callback, L, timeout);
+	ret = sd_bus_call_async(b, &slot, m, method_callback, evl_cb_userdata(L), timeout);
 
 	sd_bus_message_unref(m);
 

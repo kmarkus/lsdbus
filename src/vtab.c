@@ -79,7 +79,7 @@ static int prop_get_handler(sd_bus *bus,
 {
 	int ret, top;
 	const char *type;
-	lua_State *L = ((struct vtab_ud*) userdata)->L;
+	lua_State *L = evl_cb_state(((struct vtab_ud*) userdata)->L);
 	top = lua_gettop(L);
 	sd_bus_slot *slot = sd_bus_get_current_slot(bus);
 
@@ -146,7 +146,7 @@ static int prop_set_handler(sd_bus *bus,
 			    sd_bus_message *value, void *userdata, sd_bus_error *ret_error)
 {
 	int ret, nargs;
-	lua_State *L = ((struct vtab_ud*) userdata)->L;
+	lua_State *L = evl_cb_state(((struct vtab_ud*) userdata)->L);
 	int top = lua_gettop(L);
 	sd_bus_slot *slot = sd_bus_get_current_slot(bus);
 	(void) path, (void) interface;
@@ -238,7 +238,7 @@ static int method_handler(sd_bus_message *call, void *userdata, sd_bus_error *re
 	sd_bus_message *reply = NULL;
 	const char *result;
 
-	lua_State *L = ((struct vtab_ud*) userdata)->L;
+	lua_State *L = evl_cb_state(((struct vtab_ud*) userdata)->L);
 	top = lua_gettop(L);
 	sd_bus *b = sd_bus_message_get_bus(call);
 	sd_bus_slot *slot = sd_bus_get_current_slot(b);
@@ -787,7 +787,7 @@ reg_vtab:
 		goto fail;
 	}
 
-	ud->L = L;
+	ud->L = evl_cb_userdata(L);
 	ud->vt = vt;
 
 	ret = sd_bus_add_object_vtable(b, &slot, path, interface, vt, ud);
@@ -824,6 +824,7 @@ fail:
 int lsdbus_emit_prop_changed(lua_State *L)
 {
 	int ret;
+	lua_State *prev;
 	int nprops = lua_gettop(L) - 3;
 	sd_bus *b = lua_checksdbus(L, 1);
 	const char *path = luaL_checkpath(L, 2);
@@ -835,7 +836,11 @@ int lsdbus_emit_prop_changed(lua_State *L)
 
 	props[nprops] = NULL;
 
+	/* calls the getters of the properties */
+	prev = evl_L;
+	evl_L = L;
 	ret = sd_bus_emit_properties_changed_strv(b, path, intf, (char**) props);
+	evl_L = prev;
 
 	if (ret < 0)
 		luaL_error(L, "emit_properties_changed failed: %s", strerror(-ret));

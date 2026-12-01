@@ -73,4 +73,18 @@ function TestCallbacks:TestEmitAfterUnref()
    lu.assert_equals(res.reply, "0", output)
 end
 
+function TestCallbacks:TestRegisterInCoroutine()
+   local res, output = run_peer("register_in_coroutine")
+   check_done(res, output)
+   lu.assert_equals(res.suspended, "0", output)
+   lu.assert_equals(res.collected, "0", output)
+   lu.assert_equals(res.bad, "", output)
+end
+
+function TestCallbacks:TestLoopInCoroutine()
+   local res, output = run_peer("loop_in_coroutine")
+   check_done(res, output)
+   lu.assert_equals(res.bad, "", output)
+end
+
 return TestCallbacks

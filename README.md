@@ -1254,6 +1254,11 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- callbacks registered from a coroutine (e.g. in a `lsdbus.job`) run
+  on the Lua state that runs the loop and get its bus as `bus`
+  argument. They used to run on the coroutine, with a wrong `bus`,
+  and crashed once the coroutine was collected. The same holds for
+  the property getters called by `emit_properties_changed`.
 - a server object can be removed from one of its own handlers
   (`vt:unref()`), which used to crash. A handler of it that is called
   after that, e.g. a getter via `emit_properties_changed`, fails with

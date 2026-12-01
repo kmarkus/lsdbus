@@ -73,6 +73,13 @@ void lsdbus_push_uint64(lua_State *L, uint64_t v);
 uint64_t lsdbus_checkuint64(lua_State *L, int idx);
 uint64_t lsdbus_optuint64(lua_State *L, int idx, uint64_t def);
 
+/* the state running loop(), run() or emit_properties_changed(), from
+ * where the callbacks are dispatched. they run on it, not on the state
+ * that registered them: that may be a coroutine, suspended or dead */
+extern __thread lua_State *evl_L;
+void* evl_cb_userdata(lua_State *L);
+lua_State* evl_cb_state(void *userdata);
+
 int evl_loop(lua_State *L);
 int evl_run(lua_State *L);
 int evl_exit(lua_State *L);

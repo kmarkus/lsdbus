@@ -7,6 +7,42 @@
 #include "string.h"
 #include <stdlib.h>
 
+__thread lua_State *evl_L = NULL;
+
+/* userdata for a callback registered from L: the state to fall back
+ * to if it is dispatched from elsewhere (e.g. a loop of another user
+ * of a shared default bus). The main thread, which unlike L can not
+ * be collected; Lua 5.1 and LuaJIT have no way to get at it. */
+void* evl_cb_userdata(lua_State *L)
+{
+#if LUA_VERSION_NUM >= 502
+	lua_State *mainL;
+
+	lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+	mainL = lua_tothread(L, -1);
+	lua_pop(L, 1);
+	return mainL;
+#else
+	return L;
+#endif
+}
+
+/* the state to run a callback on */
+lua_State* evl_cb_state(void *userdata)
+{
+	if (evl_L == NULL)
+		return (lua_State*) userdata;
+
+#if LUA_VERSION_NUM >= 502
+	/* dispatched from the loop of another Lua state, with which
+	 * this one shares a default bus */
+	if (evl_cb_userdata(evl_L) != userdata)
+		return (lua_State*) userdata;
+#endif
+
+	return evl_L;
+}
+
 static int evsrc_tostring(lua_State *L)
 {
 	int ret, enabled;
@@ -214,12 +250,18 @@ static void evl_check_finished(lua_State *L, struct lsdbus_bus *lsdbus, sd_event
 int evl_loop(lua_State *L)
 {
 	int ret;
+	lua_State *prev;
 	struct lsdbus_bus *lsdbus = lua_checklsdbus(L, 1);
 	sd_event *loop = evl_get(L, lsdbus);
 
 	evl_check_finished(L, lsdbus, loop);
 
+	/* not restored if a Lua error escapes the dispatch. the
+	 * callbacks are protected: only out of memory can do that */
+	prev = evl_L;
+	evl_L = L;
 	ret = sd_event_loop(loop);
+	evl_L = prev;
 
 	evl_check_disconnect(L, lsdbus);
 
@@ -233,6 +275,7 @@ int evl_run(lua_State *L)
 {
 	int ret;
 	uint64_t usec;
+	lua_State *prev;
 
 	struct lsdbus_bus *lsdbus = lua_checklsdbus(L, 1);
 	sd_event *loop = evl_get(L, lsdbus);
@@ -241,7 +284,10 @@ int evl_run(lua_State *L)
 
 	evl_check_finished(L, lsdbus, loop);
 
+	prev = evl_L;
+	evl_L = L;
 	ret = sd_event_run(loop, usec);
+	evl_L = prev;
 
 	evl_check_disconnect(L, lsdbus);
 
@@ -289,7 +335,7 @@ static int evl_sig_callback(sd_event_source *s, const struct signalfd_siginfo *s
 	(void) si;
 	int sig, top;
 	sig = sd_event_source_get_signal(s);
-	lua_State *L = (lua_State*) userdata;
+	lua_State *L = evl_cb_state(userdata);
 	top  = lua_gettop(L);
 
 	dbg("received signal %d", sd_event_source_get_signal(s));
@@ -329,7 +375,7 @@ int evl_add_signal(lua_State *L)
 	if (sigprocmask(SIG_BLOCK, &ss, NULL) < 0)
 		luaL_error(L, "sigprocmask failed: %m");
 
-	ret = sd_event_add_signal(loop, &source, sig, evl_sig_callback, L);
+	ret = sd_event_add_signal(loop, &source, sig, evl_sig_callback, evl_cb_userdata(L));
 
 	if (ret<0)
 		luaL_error(L, "adding signal failed: %s", strerror(-ret));
@@ -351,7 +397,7 @@ static int timer_callback(sd_event_source *evsrc, uint64_t usec, void* userdata)
 	uint64_t period, now;
 	sd_event *loop;
 
-	lua_State *L = (lua_State*) userdata;
+	lua_State *L = evl_cb_state(userdata);
 
 	top = lua_gettop(L);
 
@@ -441,7 +487,7 @@ int evl_add_periodic(lua_State *L)
 		luaL_error(L, "failed get current time: %s", strerror(-ret));
 
 	ret = sd_event_add_time(
-		loop, &evsrc, CLOCK_MONOTONIC, now+usec, accuracy, timer_callback, L);
+		loop, &evsrc, CLOCK_MONOTONIC, now+usec, accuracy, timer_callback, evl_cb_userdata(L));
 
 	if(ret<0)
 		luaL_error(L, "failed add monotonic time source: %s", strerror(-ret));
@@ -471,7 +517,7 @@ int evl_add_periodic(lua_State *L)
 static int evl_io_callback(sd_event_source *s, int fd, uint32_t revents, void *userdata)
 {
 	int ret, top;
-	lua_State *L = (lua_State*) userdata;
+	lua_State *L = evl_cb_state(userdata);
 
 	top  = lua_gettop(L);
 	dbg("received io event %i on fd %i", revents, fd);
@@ -504,7 +550,7 @@ int evl_add_io(lua_State *L)
 
 	sd_event *loop = evl_get(L, lua_checklsdbus(L, 1));
 
-	ret = sd_event_add_io(loop, &source, fd, events, evl_io_callback, L);
+	ret = sd_event_add_io(loop, &source, fd, events, evl_io_callback, evl_cb_userdata(L));
 
 	if (ret<0)
 		luaL_error(L, "adding io event src failed: %s", strerror(-ret));
@@ -523,7 +569,7 @@ int evl_add_io(lua_State *L)
 static int evl_child_callback(sd_event_source *s, const siginfo_t *si, void *userdata)
 {
 	int ret, top;
-	lua_State *L = (lua_State*) userdata;
+	lua_State *L = evl_cb_state(userdata);
 
 	top  = lua_gettop(L);
 	dbg("received wait child (pid %i) event", si->si_pid);
@@ -577,7 +623,7 @@ int evl_add_child(lua_State *L)
 
 	dbg("add callback for pid %i (%i)", pid, options);
 
-	ret = sd_event_add_child(loop, &source, pid, options, evl_child_callback, L);
+	ret = sd_event_add_child(loop, &source, pid, options, evl_child_callback, evl_cb_userdata(L));
 
 	if (ret<0)
 		luaL_error(L, "adding child pid event src failed: %s", strerror(-ret));
