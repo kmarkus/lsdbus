@@ -509,9 +509,8 @@ error (`lsdbus.error.DISCONNECTED`, see `lsdbus.parse_err`). A lost
 connection can not be reopened: either let the error end the process
 and have the supervisor restart it, or open a new bus and set up
 everything again. Use `user` or `system` for that: the `default*` buses
-are shared and opening one again returns the same closed bus until
-every reference to it is gone. Using such a closed bus raises the
-same error.
+are shared, and opening one again raises the same error until every
+reference to the closed bus is gone, as does using it.
 
 **example**: [reconnect.lua](examples/reconnect.lua)
 
@@ -1245,13 +1244,8 @@ by calling `lsdb.open` *without* using the `*default*` open flags.
 
 ### Error `System.Error.ENOTCONN: Transport endpoint is not connected`
 
-This happens when a bus is created (`lsdb.open(...)`) and only used
-after more than ~30s. The exact reason is not clear. The workaround is
-to immediately use the bus (`request_name`, `proxy.new` or
-`server.new`) after opening.
-
-Of course, this can also happen if a non-default bus (open flags
-`new`, `user` and `system`) goes out of scope and is collected.
+This happens if a non-default bus (open flags `new`, `user` and
+`system`) goes out of scope and is collected.
 
 ### `System.Error.ENOTCONN` after exiting loop
 
@@ -1265,6 +1259,13 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- `lsdbus.open` completes the connection to the bus (authentication
+  and `Hello`) instead of leaving that to the first use. It fails
+  right away if the bus can not be reached, and raises the
+  `Disconnected` error for a shared `default*` bus that is closed.
+  A bus that was first used more than ~30s after opening it used to
+  fail with `System.Error.ENOTCONN`, as the bus daemon had dropped
+  the unauthenticated connection.
 - the slot returned by `call_async` need not be held any more: the
   call stays pending until its callback has been called. It used to
   be cancelled without notice when the slot was collected. `unref`

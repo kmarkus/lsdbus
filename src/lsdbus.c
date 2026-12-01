@@ -151,6 +151,22 @@ static int lsdbus_open(lua_State *L)
 		luaL_error(L, "%s: failed to connect to %s bus: %s",
 			   __func__, open_opts_lst[busidx], strerror(-ret));
 
+	/* sd_bus_open only starts to connect. complete it (auth, Hello)
+	 * now and not with the first use: the bus daemon drops a
+	 * connection that is not authenticated within its auth_timeout */
+	ret = sd_bus_flush(lsdbus->b);
+
+	if (ret<0) {
+		sd_bus_unref(lsdbus->b);
+
+		/* a shared default bus that has lost its connection */
+		if (ret == -ENOTCONN)
+			luaL_error(L, "%s|bus is closed", SD_BUS_ERROR_DISCONNECTED);
+
+		luaL_error(L, "%s: failed to connect to %s bus: %s",
+			   __func__, open_opts_lst[busidx], strerror(-ret));
+	}
+
 	if (open_funcs[busidx] == sd_bus_default ||
 	    open_funcs[busidx] == sd_bus_default_system ||
 	    open_funcs[busidx] == sd_bus_default_user) {

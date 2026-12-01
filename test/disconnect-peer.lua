@@ -125,14 +125,17 @@ elseif scenario == 'stop' then
 
 elseif scenario == 'closed' then
    -- b0 keeps the closed default bus alive, so opening it again
-   -- returns it: using it must raise, not run a loop that never ends
+   -- would return it: that must raise, as must using b0 (and not run
+   -- a loop that never ends)
    local b0 = lsdb.open('default_user')
    local b1 = lsdb.open('default_user')
    b1:request_name(name)
    out("ready", true)
    loop_raises(b1)
-   local b2 = lsdb.open('default_user')
-   local ok, err = pcall(b2.add_periodic, b2, 10*1000, 1, function() end)
+   local ok, err = pcall(lsdb.open, 'default_user')
+   out("open_raised", not ok)
+   out("open_err_name", lsdb.parse_err(tostring(err)))
+   ok, err = pcall(b0.add_periodic, b0, 10*1000, 1, function() end)
    out("evsrc_raised", not ok)
    out("evsrc_err_name", lsdb.parse_err(tostring(err)))
    loop_raises(b0, "loop_")

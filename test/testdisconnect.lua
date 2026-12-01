@@ -187,10 +187,21 @@ function TestDisconnect:TestLoopRaisesWhenMatchStops()
    lu.assert_equals(res.err_name, lsdb.error.DISCONNECTED, out)
 end
 
+-- open completes the connection. left to the first use, the bus
+-- daemon drops a connection that is idle for longer than its
+-- auth_timeout
+function TestDisconnect:TestOpenIsReady()
+   local is_open, is_ready = open_own():state()
+   lu.assert_true(is_open)
+   lu.assert_true(is_ready)
+end
+
 function TestDisconnect:TestClosedDefaultBusRaises()
    local res, out = scenario('closed')
    lu.assert_equals(res.raised, "true", out)
    lu.assert_equals(res.err_name, lsdb.error.DISCONNECTED, out)
+   lu.assert_equals(res.open_raised, "true", out)
+   lu.assert_equals(res.open_err_name, lsdb.error.DISCONNECTED, out)
    lu.assert_equals(res.evsrc_raised, "true", out)
    lu.assert_equals(res.evsrc_err_name, lsdb.error.DISCONNECTED, out)
    lu.assert_equals(res.loop_raised, "true", out)
