@@ -147,6 +147,11 @@ sd_event* evl_get(lua_State *L, struct lsdbus_bus *lsdbus)
 	if (lsdbus->loop)
 		return lsdbus->loop;
 
+	/* closed (not closing): Disconnected was dispatched before this
+	 * object watched for it, a new loop would never see it */
+	if (sd_bus_get_events(lsdbus->b) == -ENOTCONN)
+		luaL_error(L, "%s|bus is closed", SD_BUS_ERROR_DISCONNECTED);
+
 	/* default buses are shared: another lsdbus object may have
 	 * attached it already */
 	loop = sd_bus_get_event(lsdbus->b);

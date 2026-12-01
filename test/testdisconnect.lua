@@ -172,6 +172,16 @@ function TestDisconnect:TestLoopRaisesWhenMatchStops()
    lu.assert_equals(res.err_name, lsdb.error.DISCONNECTED, out)
 end
 
+function TestDisconnect:TestClosedDefaultBusRaises()
+   local res, out = scenario('closed')
+   lu.assert_equals(res.raised, "true", out)
+   lu.assert_equals(res.err_name, lsdb.error.DISCONNECTED, out)
+   lu.assert_equals(res.evsrc_raised, "true", out)
+   lu.assert_equals(res.evsrc_err_name, lsdb.error.DISCONNECTED, out)
+   lu.assert_equals(res.loop_raised, "true", out)
+   lu.assert_equals(res.loop_err_name, lsdb.error.DISCONNECTED, out)
+end
+
 -- the example reconnects to a restarted daemon and exits on SIGTERM
 function TestDisconnect:TestReconnectExample()
    local p = spawn(start_daemon(), example_script, "user", "lsdbus.test.reconnect")

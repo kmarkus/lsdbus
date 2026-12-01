@@ -500,7 +500,10 @@ If the bus connection is lost (e.g. the bus daemon restarted),
 error (`lsdbus.error.DISCONNECTED`, see `lsdbus.parse_err`). A lost
 connection can not be reopened: either let the error end the process
 and have the supervisor restart it, or open a new bus and set up
-everything again.
+everything again. Use `user` or `system` for that: the `default*` buses
+are shared and opening one again returns the same closed bus until
+every reference to it is gone. Using such a closed bus raises the
+same error.
 
 **example**: [reconnect.lua](examples/reconnect.lua)
 
