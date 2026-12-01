@@ -267,6 +267,21 @@ function TestMsg:TestInvalidArg()
    lu.assert_error_msg_contains(exp_err, invalid_msg)
 end
 
+-- values sd-bus refuses to append
+function TestMsg:TestInvalidValue()
+   local function check(exp_err, ...)
+      lu.assert_error_msg_contains(exp_err, b.testmsg, b, ...)
+   end
+   check("failed to append arg #3 as 'o': Invalid argument", "o", "not/a/path")
+   check("failed to append arg #3 as 'g': Invalid argument", "g", "zzz")
+   check("failed to append arg #4 as 's': Invalid argument", "is", 1, "\255\254")
+   check("failed to append arg #3 as 'h'", "h", 9999)
+   check("failed to append arg #", "ao", { "/ok", "bad" })
+   -- Lua 5.1 has no __len for tables
+   local neglen = setmetatable({}, { __len=function() return -3 end })
+   if #neglen == -3 then check("invalid table length", "ai", neglen) end
+end
+
 function TestMsg:TestInvalidArg2()
    local function invalid_msg()
       return b:testmsg(")))", 1, 2, 3)

@@ -218,6 +218,11 @@ static int table_explode(lua_State *L, int pos, const char *ctx)
 	len = lua_tointeger(L, -1);
 	lua_pop(L, 1);
 
+	if (len < 0) {
+		lua_pushfstring(L, "msg_fromlua: error at %s: invalid table length", ctx);
+		return -1;
+	}
+
 	if (!msg_checkstack(L, len+2)) {
 		lua_pushfstring(L, "msg_fromlua: error at %s: table too large", ctx);
 		return -1;
@@ -842,11 +847,16 @@ int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
 
                 default:
 			lua_pushfstring(L, "invalid or unexpected typestring '%c'", *t);
-                        r = -EINVAL;
+                        return -EINVAL;
                 }
 
-                if (r < 0)
+                /* a basic value sd-bus refuses, e.g. an invalid object
+                 * path. the containers return their errors above */
+                if (r < 0) {
+			lua_pushfstring(L, "failed to append arg #%d as '%c': %s",
+					stpos - 1, *t, strerror(-r));
                         return r;
+		}
         }
 
 	lua_settop(L, stpos0 - 1);
