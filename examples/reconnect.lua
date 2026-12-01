@@ -51,6 +51,9 @@ while true do
    if b:state() then error(err, 0) end
    print("bus connection lost, reconnecting")
    b = nil
-   collectgarbage() -- free the old connection and its event sources
+   -- free the old connection and its event sources: the sources'
+   -- callbacks hold the bus until their finalizers ran, so twice
+   collectgarbage()
+   collectgarbage()
 end
 print("stopped")
