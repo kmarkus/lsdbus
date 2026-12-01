@@ -65,7 +65,7 @@ if not cmd then
    log('matching all signals')
    msrc = b:match_signal(nil, nil, nil, nil, pp, raw)
 elseif cmd == 'sig' then
-   local s,p,i,m = string.match(opttab[0][2], "([^,]*),([^,]*),([^,]*),(.*)")
+   local s,p,i,m = string.match(opttab[0][2] or "", "([^,]*),([^,]*),([^,]*),(.*)")
    if s == nil then printf("invalid signal spec"); os.exit(1) end
    log("matching sender=%s, path=%s, interf=%s, member=%s", s, p, i, m)
    msrc = b:match_signal(_n(s), _n(p), _n(i), _n(m), pp, raw)

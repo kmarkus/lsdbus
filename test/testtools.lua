@@ -42,7 +42,7 @@ local function run_tool(tool, ...)
    local setpath = fmt("package.path=%q package.cpath=%q", package.path, package.cpath)
    local args = {}
    for i, a in ipairs({...}) do args[i] = sh_quote(a) end
-   local r = os.execute(fmt("%s -e %s %s %s %s -C", lua_bin, sh_quote(setpath),
+   local r = os.execute(fmt("%s -e %s %s %s %s -C >/dev/null", lua_bin, sh_quote(setpath),
 			    sh_quote(path), table.concat(args, " "), bus_flag[bus]))
    return r == true or r == 0
 end
@@ -68,6 +68,10 @@ function TestTools:TestEmitArgs()
    lu.assert_equals(emit("idb", " -12 ", "1.5", "true"), { -12, 1.5, true })
    lu.assert_equals(emit("a{si}", "{a=1}"), { { a=1 } })
    slot:unref()
+end
+
+function TestTools:TestInfoList()
+   lu.assert_true(run_tool("lsdb-info", "list"))
 end
 
 return TestTools
