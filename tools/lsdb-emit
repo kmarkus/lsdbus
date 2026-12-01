@@ -43,12 +43,13 @@ flags
 ]=])
 end
 
---- convert string args to Lua
+--- convert string args to Lua: tables, booleans and numbers are
+--- evaluated, anything else stays a string
 local function proc_args(args)
    for i,v in ipairs(args) do
-      if string.find(v, '^%w*%b{}%w*$') or
-	 string.find(v, "^%w*true%w*$") or string.find(v, "^%w*false%w*$") or
-      	 string.find(v, "^%w*%d+%w*$") or string.find(v, "^%w*%d+%.%d+%w*$") then
+      if string.find(v, '^%s*%b{}%s*$') or
+	 string.find(v, "^%s*true%s*$") or string.find(v, "^%s*false%s*$") or
+	 string.find(v, "^%s*%-?%d+%s*$") or string.find(v, "^%s*%-?%d+%.%d+%s*$") then
       _, args[i] = u.eval_sandbox("return "..v)
       else
 	 args[i] = v
