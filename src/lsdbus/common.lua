@@ -141,7 +141,14 @@ end
 function M.check_intf(intf)
    local function err(format, ...) error(fmt(format, ...)) end
 
+   local function check_name(what, name)
+      if type(name) ~= 'string' then
+	 err("%s name: expected string, got %s", what, type(name))
+      end
+   end
+
    local function check_mtab(name, mtab)
+      check_name("method", name)
       if type(mtab) ~= 'table' then
 	 err("method %s: expected table, got %s", name, type(mtab))
       end
@@ -162,6 +169,7 @@ function M.check_intf(intf)
    end
 
    local function check_ptab(name, ptab)
+      check_name("property", name)
       if type(ptab) ~= 'table' then
 	 err("property %s: expected table, got %s", name, type(ptab))
       end
@@ -191,6 +199,7 @@ function M.check_intf(intf)
    end
 
    local function check_stab(name, stab)
+      check_name("signal", name)
       if type(stab) ~= 'table' then
 	 err("signal %s: expected table, got %s", name, type(stab))
       end

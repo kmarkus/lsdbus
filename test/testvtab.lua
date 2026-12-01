@@ -1,6 +1,8 @@
 local lu=require("luaunit")
 local lsdb = require("lsdbus")
 
+local fmt = string.format
+
 local MEM_USAGE_MARGIN_KB = 64
 local testconf = debug.getregistry()['lsdbus.testconfig']
 
@@ -61,6 +63,26 @@ function TestVtab:TestRegObjInvalidVtab()
    lu.assertErrorMsgContains("method frub, arg 1: invalid name: expected string, got boolean", test7)
    lu.assertErrorMsgContains("method frub: arg 1: invalid type: expected string, got boolean", test8)
    lu.assertErrorMsgContains("method frub, arg 1: invalid direction pony", test9)
+end
+
+-- member names that are no strings, also via the plumbing API
+function TestVtab:TestRegObjInvalidMemberName()
+   local function hdlr() end
+   local members = {
+      methods = { sig="", res="", names="", handler=hdlr },
+      properties = { access="read", type="s", get=hdlr },
+      signals = { sig="", names="" },
+   }
+   local what = { methods="method", properties="property", signals="signal" }
+
+   for kind, member in pairs(members) do
+      for _, key in ipairs{ true, 1, 1.5 } do
+	 local function server() lsdb.server.new(b, "/", { name="a.b", [kind]={ [key]={ handler=hdlr } } }) end
+	 local function raw() b:add_object_vtable("/", { name="a.b", [kind]={ [key]=member } }) end
+	 lu.assertErrorMsgContains(fmt("%s name: expected string, got %s", what[kind], type(key)), server)
+	 lu.assertErrorMsgContains(fmt("%s name: expected string but got %s", what[kind], type(key)), raw)
+      end
+   end
 end
 
 

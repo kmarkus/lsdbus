@@ -801,6 +801,13 @@ int lsdbus_add_object_vtable(lua_State *L)
 
 	lua_pushnil(L);
 	while (lua_next(L, 4) != 0) {
+		/* lua_tostring on another key yields NULL, or converts
+		 * a number in place, which breaks lua_next */
+		if (lua_type(L, -2) != LUA_TSTRING) {
+			lua_pushfstring(L, "method name: expected string but got %s",
+					luaL_typename(L, -2));
+			goto fail;
+		}
 		if(lua_type(L, -1) != LUA_TTABLE) {
 			lua_pushfstring(L, "method %s: expected table but got %s",
 					lua_tostring(L, -2), lua_typename(L, ret));
@@ -828,6 +835,13 @@ do_props:
 
 	lua_pushnil(L);
 	while (lua_next(L, 4) != 0) {
+		/* lua_tostring on another key yields NULL, or converts
+		 * a number in place, which breaks lua_next */
+		if (lua_type(L, -2) != LUA_TSTRING) {
+			lua_pushfstring(L, "property name: expected string but got %s",
+					luaL_typename(L, -2));
+			goto fail;
+		}
 
 		if(lua_type(L, -1) != LUA_TTABLE) {
 			lua_pushfstring(L, "properties %s: expected table but got %s",
@@ -857,6 +871,13 @@ do_sigs:
 
 	lua_pushnil(L);
 	while (lua_next(L, 4) != 0) {
+		/* lua_tostring on another key yields NULL, or converts
+		 * a number in place, which breaks lua_next */
+		if (lua_type(L, -2) != LUA_TSTRING) {
+			lua_pushfstring(L, "signal name: expected string but got %s",
+					luaL_typename(L, -2));
+			goto fail;
+		}
 
 		if(lua_type(L, -1) != LUA_TTABLE) {
 			lua_pushfstring(L, "signals %s: expected table but got %s",
