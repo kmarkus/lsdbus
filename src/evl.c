@@ -490,9 +490,9 @@ static int timer_callback(sd_event_source *evsrc, uint64_t usec, void* userdata)
 	}
 
 	/* compute next trigger time, since the event source may have
-	 * been disabled */
-	while(usec <= now)
-		usec += period;
+	 * been disabled. without a loop: many periods can have passed */
+	if (period > 0 && usec <= now)
+		usec += ((now - usec) / period + 1) * period;
 
 	sd_event_source_set_time(evsrc, usec);
 

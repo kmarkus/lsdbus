@@ -521,7 +521,13 @@ static int __lsdbus_testmsg(lua_State *L, int raw)
 	if (ret<0)
 		goto out;
 
-	sd_bus_message_seal(m, 2, 1000*1000);
+	ret = sd_bus_message_seal(m, 2, 1000*1000);
+
+	if (ret<0) {
+		lua_pushfstring(L, "failed to seal message: %s", strerror(-ret));
+		goto out;
+	}
+
 #ifdef SDBUS_HAS_DUMP
 	sd_bus_message_dump(m, stdout, SD_BUS_MESSAGE_DUMP_WITH_HEADER);
 #endif
@@ -738,8 +744,6 @@ static const luaL_Reg lsdbus_bus_m [] = {
 
 int luaopen_lsdbus_core(lua_State *L)
 {
-	errparse_init();
-
 	lua_getglobal(L, "jit");
 	lsdbus_vm_is_luajit = lua_istable(L, -1);
 	lua_pop(L, 1);

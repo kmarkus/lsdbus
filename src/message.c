@@ -199,6 +199,12 @@ static int push_int64(lua_State *L, uint64_t v, int is_signed)
  * the stack on container close, the table itself goes with the
  * enclosing container or the final reset. In the error case, a
  * string with the error message is pushed on top of the stack.
+ *
+ * limit: a container is unpacked onto the Lua stack as a whole, so
+ * its size is bound by the stack: about 8000 elements on Lua 5.1
+ * (LUAI_MAXCSTACK), 65000 on LuaJIT and 1000000 on Lua 5.3 and later
+ * (LUAI_MAXSTACK), half of that for dicts. To lift it, convert the
+ * elements one by one (lua_geti, lua_next) instead of exploding.
  */
 static int table_explode(lua_State *L, int pos, const char *ctx)
 {
@@ -1134,6 +1140,12 @@ static int __msg_tolua(lua_State *L, sd_bus_message* m, char ctype, int raw, int
  *
  * @return the number of values pushed, <0 if not OK. In case of
  * error, an error message is pushed to the top of the stack.
+ *
+ * Not protected: a Lua error raised while converting, which takes
+ * running out of memory, skips the cleanup here (the duplicated fds)
+ * and that of a caller outside of a callback (its messages). So does
+ * one raised by lua_pushcfunction in msg_fromlua_pcall, which
+ * allocates on Lua 5.1 and LuaJIT.
  */
 int msg_tolua(lua_State *L, sd_bus_message* m, int flags)
 {

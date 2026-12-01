@@ -267,6 +267,14 @@ function TestMsg:TestInvalidArg()
    lu.assert_error_msg_contains(exp_err, invalid_msg)
 end
 
+-- a signature is limited to 255 types
+function TestMsg:TestSignatureTooLong()
+   local args = {}
+   for i=1,300 do args[i] = i end
+   lu.assert_error_msg_contains("failed to seal message", b.testmsg, b,
+				string.rep("i", 300), unpack(args))
+end
+
 -- a D-Bus string can not hold a NUL byte
 function TestMsg:TestStringWithNUL()
    local exp_err = "bad argument #3 (string contains a NUL byte)"

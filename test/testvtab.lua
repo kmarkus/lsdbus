@@ -105,6 +105,7 @@ function TestVtab:TestErrorHandler()
       lu.assert_false(ok)
       lu.assert_equals(err, replace and "a.b.Error|replaced" or "boom")
       lu.assert_equals(seen.e, "boom")
+      lu.assert_is_string(seen.bt)
       lu.assert_equals(seen.type, what)
       lu.assert_equals(seen.name, name)
    end

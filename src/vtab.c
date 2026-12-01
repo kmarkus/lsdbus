@@ -779,6 +779,9 @@ int lsdbus_add_object_vtable(lua_State *L)
 	path = luaL_checkpath (L, 2);
 	luaL_checktype (L, 3, LUA_TTABLE);
 
+	/* the fields of the vtable are expected from index 4 on */
+	lua_settop(L, 3);
+
 	/* initialize vtable */
 	size_t vt_len = 0;
 	struct sd_bus_vtable *vt = NULL;
@@ -812,7 +815,7 @@ int lsdbus_add_object_vtable(lua_State *L)
 		}
 		if(lua_type(L, -1) != LUA_TTABLE) {
 			lua_pushfstring(L, "method %s: expected table but got %s",
-					lua_tostring(L, -2), lua_typename(L, ret));
+					lua_tostring(L, -2), luaL_typename(L, -1));
 			goto fail;
 		}
 		vtable_resize(L, &vt, ++vt_len);
@@ -847,7 +850,7 @@ do_props:
 
 		if(lua_type(L, -1) != LUA_TTABLE) {
 			lua_pushfstring(L, "properties %s: expected table but got %s",
-					lua_tostring(L, -2), lua_typename(L, ret));
+					lua_tostring(L, -2), luaL_typename(L, -1));
 			goto fail;
 		}
 
@@ -883,7 +886,7 @@ do_sigs:
 
 		if(lua_type(L, -1) != LUA_TTABLE) {
 			lua_pushfstring(L, "signals %s: expected table but got %s",
-					lua_tostring(L, -2), lua_typename(L, ret));
+					lua_tostring(L, -2), luaL_typename(L, -1));
 			goto fail;
 		}
 

@@ -2,7 +2,7 @@
 local common = require("lsdbus.common")
 
 local fmt = string.format
-local unpack = table.unpack
+local unpack = table.unpack or unpack
 
 local met2its, met2ots, met2names = common.met2its, common.met2ots, common.met2names
 local signal2ts, signal2names = common.signal2ts, common.signal2names
@@ -26,7 +26,9 @@ local function guard(fun, errh, ctx)
    local backtrace
 
    local function wrap_error(e)
-      backtrace = debug.traceback(nil, 2)
+      -- a message that is no string would be returned as is (on
+      -- LuaJIT also nil)
+      backtrace = debug.traceback("", 2)
       return e
    end
 

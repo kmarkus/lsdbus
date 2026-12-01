@@ -15,16 +15,15 @@ static const char *pattern = "([a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_][a-zA-Z0-9_]*)
 static regex_t regex;
 static int regex_ready = 0;
 
-int errparse_init(void)
+/* compiled when the module is loaded and freed when it is unloaded:
+ * the regex is shared by all Lua states and threads of the process */
+static void __attribute__((constructor)) errparse_init(void)
 {
-	if (regcomp(&regex, pattern, REG_EXTENDED) != 0)
-		return 1;
-
-	regex_ready = 1;
-	return 0;
+	if (regcomp(&regex, pattern, REG_EXTENDED) == 0)
+		regex_ready = 1;
 }
 
-void errparse_cleanup(void)
+static void __attribute__((destructor)) errparse_cleanup(void)
 {
 	if (regex_ready) {
 		regfree(&regex);

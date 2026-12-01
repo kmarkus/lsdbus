@@ -99,7 +99,6 @@ extern const luaL_Reg lsdbus_evsrc_m [];
 extern const luaL_Reg lsdbus_slot_m [];
 
 int lsdbus_add_object_vtable(lua_State *L);
-void vtable_cleanup(lua_State *L);
 int lsdbus_emit_prop_changed(lua_State *L);
 int lsdbus_emit_signal(lua_State *L);
 int lsdbus_context(lua_State *L);
@@ -118,8 +117,6 @@ int regtab_get(lua_State *L, const char* regtab, void *k);
 void regtab_clear(lua_State *L, const char *regtab, void *k);
 
 /* error parsing */
-int errparse_init(void);
-void errparse_cleanup(void);
 const char* errparse(const char* errmsg, char* name, size_t name_size);
 
 const char* luaL_checkintf(lua_State *L, int arg);
