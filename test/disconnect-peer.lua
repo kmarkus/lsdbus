@@ -115,6 +115,14 @@ elseif scenario == 'shared' then
    per = b2:add_periodic(10*1000, 1, function() b3:exit_loop() end)
    out("loop_ok", pcall(b2.loop, b2))
 
+elseif scenario == 'stop' then
+   -- a match callback returning non-zero stops the dispatch of a
+   -- message to further matches: the loop must end nonetheless
+   local s = b:match_signal(nil, nil, nil, nil, function() return 1 end)
+   b:request_name(name)
+   out("ready", true)
+   loop_raises(b)
+
 else
    error("unknown scenario " .. tostring(scenario))
 end

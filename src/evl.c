@@ -5,6 +5,7 @@
 #include "lsdbus.h"
 #include "lua.h"
 #include "string.h"
+#include <stdlib.h>
 
 static int evsrc_tostring(lua_State *L)
 {
@@ -103,21 +104,32 @@ const luaL_Reg lsdbus_evsrc_m [] = {
 
 static int evl_disconnected(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
 {
-	(void)m;
+	struct lsdbus_bus *lsdbus = (struct lsdbus_bus*) userdata;
 	(void)ret_error;
-	((struct lsdbus_bus*) userdata)->flags |= LSDBUS_BUS_DISCONNECTED;
+
+	/* sd-bus rejects this interface on incoming messages, so only
+	 * its own synthetic signal gets here */
+	if (!sd_bus_message_is_signal(m, "org.freedesktop.DBus.Local", "Disconnected"))
+		return 0;
+
+	lsdbus->flags |= LSDBUS_BUS_DISCONNECTED;
+
+	/* a lost connection can not be reopened: end the loop. not via
+	 * sd_bus_set_exit_on_disconnect: libsystemd without b5d4862707
+	 * (v256, v255.4) calls exit() instead */
+	sd_event_exit(lsdbus->loop, EXIT_FAILURE);
 	return 0;
 }
 
 /* sd-bus dispatches this local signal when the connection is lost.
  * the bus is then closed, but it also is when the loop exits
- * (sd_bus_set_close_on_exit), so the state can not tell. */
+ * (sd_bus_set_close_on_exit), so the state can not tell.
+ * a filter, not a match: a match callback returning non-zero ends
+ * the match dispatch and would hide the signal from us. */
 static void evl_watch_disconnect(lua_State *L, struct lsdbus_bus *lsdbus)
 {
-	int ret = sd_bus_match_signal(lsdbus->b, &lsdbus->disc_slot,
-				      NULL, "/org/freedesktop/DBus/Local",
-				      "org.freedesktop.DBus.Local", "Disconnected",
-				      evl_disconnected, lsdbus);
+	int ret = sd_bus_add_filter(lsdbus->b, &lsdbus->disc_slot,
+				    evl_disconnected, lsdbus);
 	if (ret<0)
 		luaL_error(L, "failed to watch for disconnect: %s", strerror(-ret));
 }
@@ -159,12 +171,6 @@ sd_event* evl_get(lua_State *L, struct lsdbus_bus *lsdbus)
 
 	lsdbus->loop = loop;
 	evl_watch_disconnect(L, lsdbus);
-
-	/* a lost connection can not be reopened: end the loop */
-	ret = sd_bus_set_exit_on_disconnect(lsdbus->b, 1);
-
-	if (ret<0)
-		luaL_error(L, "failed to set exit on disconnect: %s", strerror(-ret));
 
 	return loop;
 }
