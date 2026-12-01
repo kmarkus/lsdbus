@@ -1265,6 +1265,8 @@ any actions requiring the bus before exiting the loop.
 - write-only properties are no longer part of `GetAll` (they are
   flagged `SD_BUS_VTABLE_PROPERTY_EXPLICIT`). `GetAll` used to fail
   for an interface with a write-only property.
+- a string with a NUL byte is rejected with an error when it is
+  converted to a D-Bus string. It used to be cut off at that byte.
 - **BREAKING**: a file descriptor (`h`) in the results of `bus:call`
   is a duplicate owned by the caller, which must close it. It used
   to be closed already when `bus:call` returned (see

@@ -661,11 +661,18 @@ int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
                 case SD_BUS_TYPE_STRING:
                 case SD_BUS_TYPE_OBJECT_PATH:
                 case SD_BUS_TYPE_SIGNATURE: {
-			const char *x = lua_tolstring(L, stpos, NULL);
+			size_t len;
+			const char *x = lua_tolstring(L, stpos, &len);
 
 			if (x == NULL) {
 				lua_pushfstring(L, "bad argument #%d (string expected, got %s)",
 						stpos, lua_typename(L, lua_type(L, stpos)));
+				return -1;
+			}
+
+			/* would be cut off there */
+			if (strlen(x) != len) {
+				lua_pushfstring(L, "bad argument #%d (string contains a NUL byte)", stpos);
 				return -1;
 			}
 

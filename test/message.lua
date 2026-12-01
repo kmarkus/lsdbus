@@ -267,6 +267,14 @@ function TestMsg:TestInvalidArg()
    lu.assert_error_msg_contains(exp_err, invalid_msg)
 end
 
+-- a D-Bus string can not hold a NUL byte
+function TestMsg:TestStringWithNUL()
+   local exp_err = "bad argument #3 (string contains a NUL byte)"
+   lu.assert_error_msg_contains(exp_err, b.testmsg, b, "s", "ab\0cd")
+   lu.assert_error_msg_contains("string contains a NUL byte", b.testmsg, b, "a{ss}", { ["k\0"]="v" })
+   lu.assert_equals(b:testmsg("s", ""), "")
+end
+
 -- values sd-bus refuses to append
 function TestMsg:TestInvalidValue()
    local function check(exp_err, ...)
