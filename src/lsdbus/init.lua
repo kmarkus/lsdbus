@@ -176,6 +176,10 @@ local weak = { __mode = 'v' }
 function lsdbus.watch_name(bus, name, callback)
    assert(type(name)=='string', "missing or invalid name arg")
    assert(type(callback)=='function', "missing or invalid callback arg")
+   -- also keeps quotes out of the match rule below
+   if not lsdbus.service_name_is_valid(name) then
+      error(fmt("invalid bus name %s", name), 2)
+   end
 
    -- the watch's state: the current owner and, until its reply has
    -- been handled, the GetNameOwner call (query). Only the match

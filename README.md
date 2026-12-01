@@ -920,6 +920,7 @@ local vt = lsdb.server.new(b, "/my/path", interface, vt_errhdl)
 | `lsdbus.xml_fromstr(str)`          | parse a D-Bus XML string and return as Lua table               |
 | `lsdbus.find_intf(node, interface` | find and return `interface` in the introspection table         |
 | `lsdbus.watch_name(bus, name, cb)` | report the owner of `name` and its changes to `cb` (slot)      |
+| `lsdbus.service_name_is_valid(n)`  | true if `n` is a valid bus name (`sd_bus_service_name_is_valid`) |
 | `lsdbus.tovariant(value)`          | encode an arbitrary Lua data structure into a lsdb variant table |
 | `lsdbus.tovariant2(value)`         | like above, but just return the value, not the typestr         |
 
@@ -1256,6 +1257,7 @@ any actions requiring the bus before exiting the loop.
 - added `lsdbus.watch_name(bus, name, callback)`: calls `callback`
   from the event loop with the current owner of a bus name and on
   every change of it (see [Watching a bus name](#watching-a-bus-name)).
+- added `lsdbus.service_name_is_valid(name)`.
 - **BREAKING**: `b:loop()` and `b:run()` raise an
   `org.freedesktop.DBus.Error.Disconnected` error when the bus
   connection is lost. `b:loop()` used to keep running without the

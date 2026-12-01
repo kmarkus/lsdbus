@@ -385,6 +385,11 @@ end
 function TestWatchName:TestInvalidArgs()
    lu.assert_error_msg_contains("invalid name arg", lsdb.watch_name, b, nil, function() end)
    lu.assert_error_msg_contains("invalid callback arg", lsdb.watch_name, b, name)
+   -- libsystemd < 246 does not validate names
+   if lsdb.service_name_is_valid("") then return end
+   for _,n in ipairs{ "", "1bad..name", "a.b',arg1='x" } do
+      lu.assert_error_msg_contains("invalid bus name", lsdb.watch_name, b, n, function() end)
+   end
 end
 
 return TestWatchName

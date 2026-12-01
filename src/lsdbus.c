@@ -608,8 +608,15 @@ static int lsdbus_version(lua_State *L)
 	return 1;
 }
 
+static int lsdbus_service_name_is_valid(lua_State *L)
+{
+	lua_pushboolean(L, sd_bus_service_name_is_valid(luaL_checkstring(L, 1)) > 0);
+	return 1;
+}
+
 static const luaL_Reg lsdbus_f [] = {
 	{ "open", lsdbus_open },
+	{ "service_name_is_valid", lsdbus_service_name_is_valid },
 	{ "version", lsdbus_version },
 #ifdef HAVE_XML_MXML
 	{ "xml_fromfile", lsdbus_xml_fromfile },
