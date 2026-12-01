@@ -143,11 +143,17 @@ function TestServer:TestCallAsync()
    assert_call_async(p1, 'FailWithDBusError', {},
 		     {"__error__", {"lsdbus.test.BananaPeelSlip", "argh!"}})
 
-   -- this test fails when the line number in `peer-testserver.lua`
-   -- changes!
+   -- the error message has the position of the error in the peer
+   local dir = debug.getinfo(1, 'S').source:match("^@(.*/)") or "./"
+   local line = 0
+   for l in io.lines(dir .. "peer-testserver.lua") do
+      line = line + 1
+      if l:find('error("Fail method called', 1, true) then break end
+   end
+
    assert_call_async(p1, 'Fail', {},
 		     { "__error__", { "org.freedesktop.DBus.Error.Failed",
-				      "test/peer-testserver.lua:110: Fail method called, throwing error"}})
+				      fmt("test/peer-testserver.lua:%d: Fail method called, throwing error", line)}})
 end
 
 function TestServer:TestCallVariant()

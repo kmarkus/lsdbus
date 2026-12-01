@@ -110,6 +110,8 @@ end
 
 -- Read VmRSS in kB from /proc/self/status (Linux only), returns nil if unavailable
 local function get_rss_kb()
+   -- no measure under valgrind, which preloads its own allocator
+   if (os.getenv("LD_PRELOAD") or ""):find("vgpreload", 1, true) then return nil end
    local f = io.open("/proc/self/status", "r")
    if not f then return nil end
    local rss
