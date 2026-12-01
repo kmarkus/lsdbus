@@ -125,9 +125,13 @@ install(FILES
   src/lsdbus/job.lua
   src/lsdbus/common.lua
   src/lsdbus/error.lua
-  src/lsdbus/expat.lua
   DESTINATION ${CONFIG_LUADIR}/lsdbus/
   )
+
+# init.lua falls back to it if mxml is not built in
+if(USE_EXPAT)
+  install(FILES src/lsdbus/expat.lua DESTINATION ${CONFIG_LUADIR}/lsdbus/)
+endif()
 
 install(PROGRAMS
   tools/lsdb-call
