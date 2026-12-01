@@ -416,6 +416,9 @@ static int method_callback(sd_bus_message *m, void *userdata, sd_bus_error *ret_
 		c.ret = 0;
 	}
 
+	/* the call is done: its slot may be collected */
+	regtab_clear(L, REG_ASYNC_TABLE, sd_bus_get_current_slot(sd_bus_message_get_bus(m)));
+
 	lua_settop(L, top);
 	return c.ret;
 }
@@ -469,7 +472,12 @@ static int lsdbus_call_async(lua_State *L)
 		luaL_error(L, "call_async failed: %s", strerror(-ret));
 
 	regtab_store(L,	REG_SLOT_TABLE, slot, 2);
-	return lsdbus_slot_push(L, slot, LSDBUS_SLOT_TYPE_ASYNC);
+	lsdbus_slot_push(L, slot, LSDBUS_SLOT_TYPE_ASYNC);
+
+	/* a slot that is collected cancels its call. keep it until the
+	 * reply callback has run, also if the caller drops it */
+	regtab_store(L, REG_ASYNC_TABLE, slot, -1);
+	return 1;
 }
 
 static int __lsdbus_testmsg(lua_State *L, int raw)
@@ -601,6 +609,25 @@ static int lsdbus_bus_get_method_call_timeout(lua_State *L)
 	return 1;
 }
 
+/* forget the pending async calls of b */
+static void async_clear(lua_State *L, sd_bus *b)
+{
+	if (lua_getfield(L, LUA_REGISTRYINDEX, REG_ASYNC_TABLE) == LUA_TTABLE) {
+		lua_pushnil(L);
+		while (lua_next(L, -2) != 0) {
+			struct lsdbus_slot *s = (struct lsdbus_slot*) lua_touserdata(L, -1);
+			lua_pop(L, 1);
+
+			if (s != NULL && s->slot != NULL && sd_bus_slot_get_bus(s->slot) == b) {
+				lua_pushvalue(L, -1);
+				lua_pushnil(L);
+				lua_rawset(L, -4);
+			}
+		}
+	}
+	lua_pop(L, 1);
+}
+
 static int lsdbus_bus_gc(lua_State *L)
 {
 	struct lsdbus_bus *lsdbus = (struct lsdbus_bus*) lua_touserdata(L, 1);
@@ -616,6 +643,9 @@ static int lsdbus_bus_gc(lua_State *L)
 		/* the default bus stays attached for other users */
 		lsdbus->loop = sd_event_unref(lsdbus->loop);
 	} else {
+		/* closed: no replies will come, their slots would stay
+		 * for good and keep the sd_bus alive */
+		async_clear(L, lsdbus->b);
 		evl_cleanup(lsdbus);
 		sd_bus_flush_close_unref(lsdbus->b);
 	}

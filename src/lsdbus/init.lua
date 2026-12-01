@@ -139,10 +139,10 @@ function lsdbus.find_proxy(bus, s, p, i)
    return false, cands
 end
 
--- Handles the GetNameOwner reply of watch_name. The call keeps this
--- handler alive and w keeps the call, so the handler reaches the
--- watch (slot and w) only through the weak table ref, or it would keep
--- both alive. It lives outside watch_name so that it can not capture w.
+-- Handles the GetNameOwner reply of watch_name. The pending call keeps
+-- this handler alive until its reply, so the handler reaches the watch
+-- (slot and w) only through the weak table ref, or it would keep both
+-- alive. It lives outside watch_name so that it can not capture w.
 local function watch_name_reply(ref, bus, name, callback, res, err)
    local slot, w = ref.slot, ref.w
    -- the watch has ended: collected (slot is nil), or unref'ed, which
@@ -183,7 +183,8 @@ function lsdbus.watch_name(bus, name, callback)
 
    -- the watch's state: the current owner and, until its reply has
    -- been handled, the GetNameOwner call (query). Only the match
-   -- callback holds it, so the call ends with the watch.
+   -- callback holds it. A call pending when the watch ends stays so
+   -- until its reply, which is then ignored.
    local w = {}
 
    -- arg0 and sender spare wake-ups for other names and senders

@@ -28,6 +28,7 @@
 
 #define REG_SLOT_TABLE		"lsdbus.slot_table"
 #define REG_EVSRC_TABLE		"lsdbus.evsrc_table"
+#define REG_ASYNC_TABLE		"lsdbus.async_table"
 #define REG_VTAB_USER_ARG	"lsdbus.vtab_user_arg"
 
 #ifdef DEBUG

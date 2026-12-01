@@ -1154,6 +1154,7 @@ int lsdbus_slot_unref(lua_State *L)
 	case LSDBUS_SLOT_TYPE_ASYNC:
 	case LSDBUS_SLOT_TYPE_MATCH:
 		regtab_clear(L,	REG_SLOT_TABLE, s->slot);
+		regtab_clear(L,	REG_ASYNC_TABLE, s->slot);
 		sd_bus_slot_unref(s->slot);
 		s->slot = NULL;
 		break;

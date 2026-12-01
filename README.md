@@ -1123,6 +1123,9 @@ support the `<close>` attribute for deterministic cleanup.
 > prevent it from being garbage collected and removed. Typically one just
 > stores a reference to the `srv` object returned by `server.new`.
 
+The slot of a `call_async` is kept until its callback has been called,
+so it need not be held. Unref it to cancel the call.
+
 
 ### event sources
 
@@ -1262,6 +1265,10 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- the slot returned by `call_async` need not be held any more: the
+  call stays pending until its callback has been called. It used to
+  be cancelled without notice when the slot was collected. `unref`
+  of the slot still cancels it.
 - write-only properties are no longer part of `GetAll` (they are
   flagged `SD_BUS_VTABLE_PROPERTY_EXPLICIT`). `GetAll` used to fail
   for an interface with a write-only property.

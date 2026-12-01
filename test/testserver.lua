@@ -59,6 +59,48 @@ function TestServer:TestCallWithRet()
    lu.assert_equals(p3('pow', -333), 110889)
 end
 
+-- a pending call keeps its slot until the reply, unref cancels it
+function TestServer:TestCallAsyncSlot()
+   local reg = debug.getregistry()
+
+   local function pending()
+      local n = 0
+      for _ in pairs(reg['lsdbus.async_table'] or {}) do n = n + 1 end
+      return n
+   end
+
+   local before = pending()
+   local res
+
+   p1:call_async('pow', function(_, x) res = x end, 3)
+   collectgarbage(); collectgarbage()
+   lu.assert_equals(pending(), before + 1)
+
+   for _=1,20 do
+      if res then break end
+      b:run(100*1000)
+   end
+
+   lu.assert_equals(res, 9)
+   lu.assert_equals(pending(), before)
+
+   res = nil
+   local slot = p1:call_async('pow', function(_, x) res = x end, 3)
+   slot:unref()
+   lu.assert_equals(pending(), before)
+   for _=1,5 do b:run(50*1000) end
+   lu.assert_nil(res)
+
+   -- a bus that is collected takes its pending calls with it
+   local own_bus = { default='new', default_system='system', default_user='user' }
+   local b2 = lsdb.open(own_bus[testconf.bus] or testconf.bus)
+   b2:call_async(function() end, P.srv, '/1', P.intf, 'pow', 'i', 3)
+   lu.assert_equals(pending(), before + 1)
+   b2 = nil
+   collectgarbage(); collectgarbage()
+   lu.assert_equals(pending(), before)
+end
+
 function TestServer:TestGetAll()
    local p = proxy.new(b, 'lsdbus.test', '/props', 'lsdbus.test.props0')
 
