@@ -68,7 +68,9 @@ extern int lsdbus_vm_is_luajit;
 int push_sd_bus_error(lua_State* L, const sd_bus_error* err);
 int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos);
 int msg_fromlua_pcall(lua_State *L, sd_bus_message *m, const char *types, int stpos);
-int msg_tolua(lua_State *L, sd_bus_message* m, int raw);
+#define MSG_RAW		0x1	/* don't unpack variants */
+#define MSG_DUP_FDS	0x2	/* the values outlive m: duplicate its fds */
+int msg_tolua(lua_State *L, sd_bus_message* m, int flags);
 int lsdbus_toint64(lua_State *L, int idx, uint64_t *out);
 void lsdbus_push_uint64(lua_State *L, uint64_t v);
 uint64_t lsdbus_checkuint64(lua_State *L, int idx);

@@ -1,6 +1,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include "lsdbus.h"
 
 /* set in luaopen_lsdbus_core if the running VM is LuaJIT */
@@ -851,9 +853,36 @@ int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
 	return 1;
 }
 
+/* the fds duplicated for the values of a message (MSG_DUP_FDS) */
+struct fd_list {
+	int *fd;
+	int n;
+};
+
+/* duplicate fd and add it to fds. returns the new fd or -errno */
+static int fd_list_dup(struct fd_list *fds, int fd)
+{
+	int *tmp, newfd;
+
+	tmp = realloc(fds->fd, (fds->n + 1) * sizeof(int));
+
+	if (tmp == NULL)
+		return -ENOMEM;
+
+	fds->fd = tmp;
+	newfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+
+	if (newfd < 0)
+		return -errno;
+
+	fds->fd[fds->n++] = newfd;
+	return newfd;
+}
+
 /* mt: stack index of the ARRAY_MT, STRUCT_MT, VARIANT_MT metatables,
  * pushed once by msg_tolua to save a registry lookup per table */
-static int __msg_tolua(lua_State *L, sd_bus_message* m, char ctype, int raw, int mt)
+static int __msg_tolua(lua_State *L, sd_bus_message* m, char ctype, int raw, int mt,
+		       struct fd_list *fds)
 {
 	int r;
 	/* next index of the table filled by this frame, a raw variant
@@ -927,7 +956,7 @@ static int __msg_tolua(lua_State *L, sd_bus_message* m, char ctype, int raw, int
 			lua_pushvalue(L, type == SD_BUS_TYPE_ARRAY ? mt : mt + 1);
 			lua_setmetatable(L, -2);
 
-			r = __msg_tolua(L, m, type, raw, mt);
+			r = __msg_tolua(L, m, type, raw, mt, fds);
 			if (r < 0)
 				return r;
 			goto update_table;
@@ -942,7 +971,7 @@ static int __msg_tolua(lua_State *L, sd_bus_message* m, char ctype, int raw, int
 				return r;
 			}
 
-			r = __msg_tolua(L, m, type, raw, mt);
+			r = __msg_tolua(L, m, type, raw, mt, fds);
 			if (r < 0)
 				return r;
 			/* lua_rawset raises on a NaN key (type d), which is
@@ -972,7 +1001,7 @@ static int __msg_tolua(lua_State *L, sd_bus_message* m, char ctype, int raw, int
 				lua_rawseti(L, -2, 1);
 			}
 
-			r = __msg_tolua(L, m, type, raw, mt);
+			r = __msg_tolua(L, m, type, raw, mt, fds);
 			if (r < 0)
 				return r;
 			goto update_table;
@@ -1008,9 +1037,24 @@ static int __msg_tolua(lua_State *L, sd_bus_message* m, char ctype, int raw, int
                         break;
 
                 case SD_BUS_TYPE_INT32:
-                case SD_BUS_TYPE_UNIX_FD:
-			dbg("push INT32/FD %i", basic.s32);
+			dbg("push INT32 %i", basic.s32);
 			lua_pushinteger(L, basic.s32);
+			break;
+
+                case SD_BUS_TYPE_UNIX_FD:
+			/* the fd is closed with the message. for values
+			 * that outlive it, hand out a duplicate, which
+			 * the receiver owns */
+			if (fds != NULL) {
+				r = fd_list_dup(fds, basic.i);
+				if (r < 0) {
+					lua_pushfstring(L, "msg_tolua: failed to duplicate fd: %s", strerror(-r));
+					return r;
+				}
+				basic.i = r;
+			}
+			dbg("push FD %i", basic.i);
+			lua_pushinteger(L, basic.i);
 			break;
 
                 case SD_BUS_TYPE_UINT32:
@@ -1064,9 +1108,21 @@ static int __msg_tolua(lua_State *L, sd_bus_message* m, char ctype, int raw, int
         return 0;
 }
 
-int msg_tolua(lua_State *L, sd_bus_message* m, int raw)
+/**
+ * msg_tolua
+ *
+ * @param L
+ * @param m message to convert, its values are pushed onto the stack
+ * @param flags MSG_RAW, MSG_DUP_FDS
+ *
+ * @return the number of values pushed, <0 if not OK. In case of
+ * error, an error message is pushed to the top of the stack.
+ */
+int msg_tolua(lua_State *L, sd_bus_message* m, int flags)
 {
 	int ret, nargs;
+	struct fd_list fds = { NULL, 0 };
+
 	nargs = lua_gettop(L);
 	/* 3 metatables plus the error message of __msg_tolua. on
 	 * failure the message takes one slot of the caller's budget */
@@ -1077,7 +1133,17 @@ int msg_tolua(lua_State *L, sd_bus_message* m, int raw)
 	luaL_getmetatable(L, ARRAY_MT);
 	luaL_getmetatable(L, STRUCT_MT);
 	luaL_getmetatable(L, VARIANT_MT);
-	ret = __msg_tolua(L, m, 0, raw, nargs + 1);
+	ret = __msg_tolua(L, m, 0, flags & MSG_RAW, nargs + 1,
+			  (flags & MSG_DUP_FDS) ? &fds : NULL);
+
+	/* no values, so nobody to close the fds duplicated for them */
+	if (ret < 0) {
+		for (int i=0; i<fds.n; i++)
+			close(fds.fd[i]);
+	}
+
+	free(fds.fd);
+
 	if (ret < 0)
 		return ret;
 	/* drop the metatables below the results */

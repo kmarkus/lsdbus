@@ -24,6 +24,7 @@ TestJob = require("testjob")
 TestWatchName = require("testwatchname")
 TestDisconnect = require("testdisconnect")
 TestCredentials = require("testcredentials")
+TestFd = require("testfd")
 TestLuaJIT = require("message_luajit")
 
 runner = lu.LuaUnit.new()

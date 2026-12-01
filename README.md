@@ -289,7 +289,7 @@ it and converts it back to Lua (the example below uses the small
 | boolean         | `b`                               | `boolean`            | `'b', true`                  | `true`                            |
 | integers        | `y`, `n`, `q`, `i`, `u`, `x`, `t` | `number` (integer)   | `'i', 42`                    | `42`                              |
 | floating-point  | `d`                               | `number` (double)    | `'d', 3.14`                  | `3.14`                            |
-| file descriptor | `h`                               | `number`             |                              |                                   |
+| file descriptor | `h`                               | `number`             | `'h', 0`                     | `5` (a duplicate, see below)      |
 | string          | `s`                               | `string`             | `'s', "foo"`                 | `"foo"`                           |
 | signature       | `g`                               | `string`             | `'g', "a{sv}"`               | `"a{sv}"`                         |
 | object path     | `o`                               | `string`             | `'o', "/a/b/c"`              | `"/a/b/c"`                        |
@@ -312,6 +312,14 @@ it and converts it back to Lua (the example below uses the small
   permits identifying the original type after the conversion to
   Lua. This can be useful in corner cases where the Lua representation
   is not unique (empty arrays vs. dictionaries).
+- a *file descriptor* in the results of `bus:call` (and thus of the
+  proxy calls) is a duplicate that belongs to the caller, which must
+  close it (e.g. with `posix.unistd.close` of luaposix), also if it
+  has no use for it. In a callback (signal, async reply, method
+  handler, property setter) a descriptor belongs to the message: it
+  is valid until the callback returns and closed then. To keep it,
+  duplicate it (`posix.unistd.dup`). A descriptor that is sent stays
+  with the sender.
 
 #### LuaJIT specifics
 
@@ -1254,6 +1262,10 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- **BREAKING**: a file descriptor (`h`) in the results of `bus:call`
+  is a duplicate owned by the caller, which must close it. It used
+  to be closed already when `bus:call` returned (see
+  [Type mapping](#type-mapping)).
 - callbacks registered from a coroutine (e.g. in a `lsdbus.job`) run
   on the Lua state that runs the loop and get its bus as `bus`
   argument. They used to run on the coroutine, with a wrong `bus`,

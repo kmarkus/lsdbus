@@ -119,6 +119,12 @@ local interface = {
 	 handler=function(vt, err) error(err) end
       },
 
+      -- an fd of this process: the one of its event loop
+      GetFd = {
+	 { direction="out", name="fd", type="h" },
+	 handler=function(vt) return vt._bus:get_fd() end
+      },
+
       GetCredentials = {
           { direction = "out", name = "euid", type = "i" },
           { direction = "out", name = "pid", type = "i" },

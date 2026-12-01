@@ -208,7 +208,8 @@ static int __lsdbus_bus_call(lua_State *L, int raw)
 	}
 
 	lua_pushboolean(L, 1);
-	ret = msg_tolua(L, reply, raw);
+	/* reply is gone when Lua gets the results */
+	ret = msg_tolua(L, reply, raw | MSG_DUP_FDS);
 
 	if (ret >= 0)
 		ret++;
@@ -224,7 +225,7 @@ out:
 }
 
 static int lsdbus_bus_call(lua_State *L) { return __lsdbus_bus_call(L, 0); }
-static int lsdbus_bus_callr(lua_State *L) { return __lsdbus_bus_call(L, 1); }
+static int lsdbus_bus_callr(lua_State *L) { return __lsdbus_bus_call(L, MSG_RAW); }
 
 void push_string_or_nil(lua_State *L, const char* s)
 {
@@ -308,7 +309,7 @@ static int signal_callback(sd_bus_message *m, void *userdata, sd_bus_error *ret_
 static int signal_callback_raw(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
 {
 	(void)ret_error;
-	return __signal_callback(m, userdata, 1);
+	return __signal_callback(m, userdata, MSG_RAW);
 }
 
 static int lsdbus_match_signal(lua_State *L)
@@ -501,7 +502,7 @@ static int __lsdbus_testmsg(lua_State *L, int raw)
 	sd_bus_message_dump(m, stdout, SD_BUS_MESSAGE_DUMP_WITH_HEADER);
 #endif
 	sd_bus_message_rewind(m, 1);
-	ret = msg_tolua(L, m, raw);
+	ret = msg_tolua(L, m, raw | MSG_DUP_FDS);
 
 out:
 	sd_bus_message_unref(m);
@@ -513,7 +514,7 @@ out:
 }
 
 static int lsdbus_testmsg(lua_State *L) { return __lsdbus_testmsg(L, 0); }
-static int lsdbus_testmsgr(lua_State *L) { return __lsdbus_testmsg(L, 1); }
+static int lsdbus_testmsgr(lua_State *L) { return __lsdbus_testmsg(L, MSG_RAW); }
 
 static int lsdbus_bus_request_name(lua_State *L)
 {
