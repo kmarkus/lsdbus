@@ -890,8 +890,11 @@ where:
   - `name`: the method or property name
   - `def`: the method/property definition table
 
-The handler must either `error()` with a D-Bus error string in the
-format `"ERROR_NAME|MESSAGE"` or allow the error to propagate.
+The handler may `error()` with a D-Bus error string in the format
+`"ERROR_NAME|MESSAGE"`, which replaces the original error. If it
+returns, the original error propagates: a handler that only logs does
+not turn a failed call into a successful one. Local calls
+(`vt:call`, `vt:Get`, `vt:Set`) go through the handler too.
 
 **Example custom error handler:**
 
@@ -1259,6 +1262,10 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- an error handler of `lsdbus.server.new` that returns no longer
+  turns a failed call into a successful one: the original error
+  propagates, unless the handler raises another one. `vt:call`,
+  `vt:Get` and `vt:Set` go through the error handler too.
 - `vt(METHOD, ...)` on the object returned by `lsdbus.server.new`
   calls the method handler locally, as documented. It used to fail
   with "attempt to call a table value".

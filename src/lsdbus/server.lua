@@ -30,13 +30,16 @@ local function guard(fun, errh, ctx)
       return e
    end
 
+   -- errh may replace the error by raising another one. if it
+   -- returns, the error stands: the call has failed
+   local function finish(ok, ...)
+      if ok then return ... end
+      errh((...), backtrace, ctx)
+      error((...), 0)
+   end
+
    return function(...)
-      local r = { xpcall(fun, wrap_error, ...) }
-      if r[1] == false then
-	 return errh(r[2], backtrace, ctx)
-      else
-	 return unpack(r, 2)
-      end
+      return finish(xpcall(fun, wrap_error, ...))
    end
 end
 
@@ -106,8 +109,9 @@ end
 --       - `name`: the method or property name
 --       - `def`: the method/property definition table
 --
--- The error handler should either re-raise the error (using `error()`)
--- in D-Bus format "ERROR_NAME|MESSAGE", or allow the error to propagate.
+-- The error handler may raise an error (using `error()`) in D-Bus
+-- format "ERROR_NAME|MESSAGE" to replace the original one. If it
+-- returns, the original error propagates.
 --
 -- If no error handler is present, errors propagate to the lsdbus core
 -- where they are caught and printed to stderr.
@@ -118,9 +122,10 @@ function srv.new(bus, path, intf, errh)
    return setmetatable(o, { __index=srv, __call=srv.__call })
 end
 
--- direct method handler invocation without vt arg
+-- direct method handler invocation without vt arg. like a call via
+-- D-Bus, it goes through the error handler (if any)
 function srv:call(m, ...)
-   local mtab = self._intf.methods[m]
+   local mtab = self._vt.methods[m]
    if not mtab then
       error(fmt("call: no method %s", m))
    end
@@ -131,7 +136,7 @@ end
 function srv:__call(m, ...) return self:call(m, ...) end
 
 function srv:Get(p)
-   local ptab = self._intf.properties[p]
+   local ptab = self._vt.properties[p]
    if not ptab then
       error(fmt("getProperty: no property %s", p))
    end
@@ -139,7 +144,7 @@ function srv:Get(p)
 end
 
 function srv:Set(p, value)
-   local ptab = self._intf.properties[p]
+   local ptab = self._vt.properties[p]
    if not ptab then
       error(fmt("setProperty: no property %s", p))
    end

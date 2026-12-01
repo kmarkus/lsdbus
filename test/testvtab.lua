@@ -82,6 +82,45 @@ function TestVtab:TestLocalCall()
    vt:unref()
 end
 
+-- an error handler that returns does not swallow the error, one
+-- that raises replaces it. local calls go through it too
+function TestVtab:TestErrorHandler()
+   local seen, replace
+   local function errh(e, bt, ctx)
+      seen = { e=e, bt=bt, type=ctx.type, name=ctx.name }
+      if replace then error("a.b.Error|replaced", 0) end
+   end
+
+   local function fail() error("boom", 0) end
+
+   local vt = lsdb.server.new(b, "/", {
+      name="a.b",
+      methods={ fail={ handler=fail }, ok={ handler=function() return 1, nil, 3 end } },
+      properties={ P={ access="readwrite", type="s", get=fail, set=fail } },
+   }, errh)
+
+   local function check(what, name, f, ...)
+      seen = nil
+      local ok, err = pcall(f, vt, ...)
+      lu.assert_false(ok)
+      lu.assert_equals(err, replace and "a.b.Error|replaced" or "boom")
+      lu.assert_equals(seen.e, "boom")
+      lu.assert_equals(seen.type, what)
+      lu.assert_equals(seen.name, name)
+   end
+
+   for _, r in ipairs{ false, true } do
+      replace = r
+      check("method", "fail", vt.call, "fail")
+      check("property-get", "P", vt.Get, "P")
+      check("property-set", "P", vt.Set, "P", "x")
+   end
+
+   -- results pass, nil included
+   lu.assert_equals({ vt:call("ok") }, { 1, nil, 3 })
+   vt:unref()
+end
+
 -- member names that are no strings, also via the plumbing API
 function TestVtab:TestRegObjInvalidMemberName()
    local function hdlr() end
