@@ -1256,11 +1256,12 @@ any actions requiring the bus before exiting the loop.
 - added `lsdbus.watch_name(bus, name, callback)`: calls `callback`
   from the event loop with the current owner of a bus name and on
   every change of it (see [Watching a bus name](#watching-a-bus-name)).
-- `b:loop()` and `b:run()` raise an
+- **BREAKING**: `b:loop()` and `b:run()` raise an
   `org.freedesktop.DBus.Error.Disconnected` error when the bus
   connection is lost. `b:loop()` used to keep running without the
   bus, and `b:exit_loop()` failed with "bus not attached" (see
-  [Event loop](#event-loop)).
+  [Event loop](#event-loop)). Running a loop again after
+  `b:exit_loop()` raises "event loop has exited" instead of hanging.
 - **BREAKING**: `proxy.new` with a Lua interface table raises an
   error if a method arg has no valid `direction` (`in` or `out`).
   Such args used to be left out of the call silently. Introspected

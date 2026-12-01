@@ -223,4 +223,17 @@ function TestDisconnect:TestExitLoopNotDisconnect()
    collectgarbage()
 end
 
+-- a loop that exited can not run again: say so, not a stale errno
+function TestDisconnect:TestLoopAfterExitRaises()
+   local b = lsdb.open('new')
+   local per = b:add_periodic(10*1000, 1, function() b:exit_loop() end)
+   b:loop()
+   for _,f in ipairs{ b.loop, b.run } do
+      local ok, err = pcall(f, b, 0)
+      lu.assert_false(ok)
+      lu.assert_str_contains(tostring(err), "event loop has exited")
+   end
+   per:unref()
+end
+
 return TestDisconnect

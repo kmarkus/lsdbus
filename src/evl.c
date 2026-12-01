@@ -194,12 +194,21 @@ void evl_cleanup(struct lsdbus_bus *lsdbus)
 	lsdbus->loop = sd_event_unref(lsdbus->loop);
 }
 
-/* raise if the bus connection is lost. depending on the libsystemd
- * version, the loop then returns an error or the exit code. */
+/* raise if the bus connection is lost. the loop then returns the
+ * exit code set by evl_disconnected. */
 static void evl_check_disconnect(lua_State *L, struct lsdbus_bus *lsdbus)
 {
 	if (lsdbus->flags & LSDBUS_BUS_DISCONNECTED)
 		luaL_error(L, "%s|bus connection lost", SD_BUS_ERROR_DISCONNECTED);
+}
+
+/* a finished loop can not run again, and exiting it closed the bus */
+static void evl_check_finished(lua_State *L, struct lsdbus_bus *lsdbus, sd_event *loop)
+{
+	evl_check_disconnect(L, lsdbus);
+
+	if (sd_event_get_state(loop) == SD_EVENT_FINISHED)
+		luaL_error(L, "event loop has exited (bus closed)");
 }
 
 int evl_loop(lua_State *L)
@@ -207,6 +216,8 @@ int evl_loop(lua_State *L)
 	int ret;
 	struct lsdbus_bus *lsdbus = lua_checklsdbus(L, 1);
 	sd_event *loop = evl_get(L, lsdbus);
+
+	evl_check_finished(L, lsdbus, loop);
 
 	ret = sd_event_loop(loop);
 
@@ -227,6 +238,8 @@ int evl_run(lua_State *L)
 	sd_event *loop = evl_get(L, lsdbus);
 
 	usec = lsdbus_optuint64(L, 2, 0);
+
+	evl_check_finished(L, lsdbus, loop);
 
 	ret = sd_event_run(loop, usec);
 
