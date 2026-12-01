@@ -84,6 +84,39 @@ function TestIntrospect:TestXMLDefaultDirection()
    end
 end
 
+--- a child node may be given inline, with its interfaces and nodes:
+--- these are not those of the parent
+function TestIntrospect:TestXMLInlineChild()
+   local xml = [[<node>
+  <node name="child">
+    <interface name="a.child">
+      <method name="CM"><arg name="x" type="s"/></method>
+      <property name="CP" type="s" access="read"/>
+      <signal name="CS"/>
+    </interface>
+    <node name="grandchild"/>
+  </node>
+  <interface name="a.parent">
+    <method name="M"><annotation name="a.note" value="x"/></method>
+  </interface>
+  <node name="sibling"/>
+</node>]]
+   local parsers = {}
+   if lsdb.xml_backend == "mxml" then parsers.mxml = lsdb.xml_fromstr end
+   local ok, expat = pcall(require, "lsdbus.expat")
+   if ok then parsers.expat = expat.xml_fromstr end
+   if next(parsers) == nil then lu.skip("no XML backend") end
+
+   for name, fromstr in pairs(parsers) do
+      local node = fromstr(xml)
+      lu.assertEquals(#node.interfaces, 1, name)
+      lu.assertEquals(node.interfaces[1], {
+	 name="a.parent", methods={ M={} }, properties={}, signals={},
+      }, name)
+      lu.assertEquals(node.nodes, { "child", "sibling" }, name)
+   end
+end
+
 --- regression: elements without a name attribute used to raise
 --- 'table index is nil' (and leak the mxml tree)
 function TestIntrospect:TestMalformedXML()

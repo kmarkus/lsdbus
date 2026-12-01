@@ -10,7 +10,6 @@
 
 #ifdef HAVE_MXML4
 #define MXML_DESCEND	MXML_DESCEND_ALL
-#define MXML_NO_DESCEND	MXML_DESCEND_NONE
 
 static mxml_node_t *mxml_load_file_opaque(FILE *fp)
 {
@@ -66,6 +65,25 @@ static mxml_node_t *mxml_load_string_opaque(const char *s)
 */
 
 /*
+ * the next child element of parent with the given name, after prev
+ * (the first if prev is NULL). mxmlFindElement would descend and e.g.
+ * find the interfaces of a child node, which may be given inline.
+ */
+static mxml_node_t* next_child(mxml_node_t *parent, mxml_node_t *prev, const char *name)
+{
+	mxml_node_t *n = prev ? mxmlGetNextSibling(prev) : mxmlGetFirstChild(parent);
+
+	for (; n != NULL; n = mxmlGetNextSibling(n)) {
+		const char *elem = mxmlGetElement(n);
+
+		if (elem != NULL && strcmp(elem, name) == 0)
+			return n;
+	}
+
+	return NULL;
+}
+
+/*
  * convert the given D-Bus XML node to it's corresponding Lua
  * representation.
  */
@@ -99,9 +117,9 @@ static int dbus_xml2lua(lua_State *L, mxml_node_t *root)
 	lua_pushstring(L, "interfaces");
 	lua_newtable(L); /* interfaces */
 
-	for(intf = mxmlFindElement(node, node, "interface", NULL, NULL, MXML_DESCEND);
+	for(intf = next_child(node, NULL, "interface");
 	    intf != NULL;
-	    intf = mxmlFindElement(intf, node, "interface", NULL, NULL, MXML_NO_DESCEND)) {
+	    intf = next_child(node, intf, "interface")) {
 
 		/* skip malformed elements without mandatory name
 		 * attribute (here and below). pushing the NULL
@@ -122,18 +140,18 @@ static int dbus_xml2lua(lua_State *L, mxml_node_t *root)
 		lua_pushstring(L, "methods");
 		lua_newtable(L);
 
-		for(met = mxmlFindElement(intf, intf, "method", NULL, NULL, MXML_DESCEND);
+		for(met = next_child(intf, NULL, "method");
 		    met != NULL;
-		    met = mxmlFindElement(met, intf, "method", NULL, NULL, MXML_NO_DESCEND)) {
+		    met = next_child(intf, met, "method")) {
 			if (mxmlElementGetAttr(met, "name") == NULL)
 				continue;
 			/* method */
 			lua_pushstring(L, mxmlElementGetAttr(met, "name"));
 			lua_newtable(L);
 
-			for(arg = mxmlFindElement(met, met, "arg", NULL, NULL, MXML_DESCEND);
+			for(arg = next_child(met, NULL, "arg");
 			    arg != NULL;
-			    arg = mxmlFindElement(arg, met, "arg", NULL, NULL, MXML_NO_DESCEND)) {
+			    arg = next_child(met, arg, "arg")) {
 				lua_newtable(L); /* arg */
 
 				lua_pushstring(L, "name");
@@ -162,9 +180,9 @@ static int dbus_xml2lua(lua_State *L, mxml_node_t *root)
 		lua_pushstring(L, "properties");
 		lua_newtable(L);
 
-		for(prop = mxmlFindElement(intf, intf, "property", NULL, NULL, MXML_DESCEND);
+		for(prop = next_child(intf, NULL, "property");
 		    prop != NULL;
-		    prop = mxmlFindElement(prop, intf, "property", NULL, NULL, MXML_NO_DESCEND)) {
+		    prop = next_child(intf, prop, "property")) {
 			if (mxmlElementGetAttr(prop, "name") == NULL)
 				continue;
 			lua_pushstring(L, mxmlElementGetAttr(prop, "name"));
@@ -187,17 +205,17 @@ static int dbus_xml2lua(lua_State *L, mxml_node_t *root)
 		lua_pushstring(L, "signals");
 		lua_newtable(L);
 
-		for(sig = mxmlFindElement(intf, intf, "signal", NULL, NULL, MXML_DESCEND);
+		for(sig = next_child(intf, NULL, "signal");
 		    sig != NULL;
-		    sig = mxmlFindElement(sig, intf, "signal", NULL, NULL, MXML_NO_DESCEND)) {
+		    sig = next_child(intf, sig, "signal")) {
 			if (mxmlElementGetAttr(sig, "name") == NULL)
 				continue;
 			lua_pushstring(L,  mxmlElementGetAttr(sig, "name"));
 			lua_newtable(L);
 
-			for(arg = mxmlFindElement(sig, sig, "arg", NULL, NULL, MXML_DESCEND);
+			for(arg = next_child(sig, NULL, "arg");
 			    arg != NULL;
-			    arg = mxmlFindElement(arg, sig, "arg", NULL, NULL, MXML_NO_DESCEND)) {
+			    arg = next_child(sig, arg, "arg")) {
 				lua_newtable(L); /* arg */
 
 				lua_pushstring(L, "name");
@@ -225,9 +243,9 @@ static int dbus_xml2lua(lua_State *L, mxml_node_t *root)
 	lua_pushstring(L, "nodes");
 	lua_newtable(L);
 
-	for(subnode = mxmlFindElement(node, node, "node", NULL, NULL, MXML_DESCEND);
+	for(subnode = next_child(node, NULL, "node");
 	    subnode != NULL;
-	    subnode = mxmlFindElement(subnode, node, "node", NULL, NULL, MXML_NO_DESCEND)) {
+	    subnode = next_child(node, subnode, "node")) {
 		if (mxmlElementGetAttr(subnode, "name") == NULL)
 			continue;
 		dbg("%s", mxmlElementGetAttr(subnode, "name"));
