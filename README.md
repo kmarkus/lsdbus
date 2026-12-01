@@ -1270,6 +1270,11 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- build: without a build type and without C flags, CMake builds
+  `RelWithDebInfo` (`-O2 -g -DNDEBUG`) instead of without any `-O`
+  flag. `core.so` exports only `luaopen_lsdbus_core`.
+  `-DUSE_MXML=OFF` installs the expat backend only with
+  `-DUSE_EXPAT=ON`; without it `lsdbus.xml_fromstr` is `nil`.
 - the slot returned by `bus:add_object_vtable` keeps its vtable
   table alive. The handlers got `nil` instead of that table once it
   had been collected.
@@ -1282,7 +1287,8 @@ any actions requiring the bus before exiting the loop.
   with "attempt to call a table value".
 - `lsdbus.open` completes the connection to the bus (authentication
   and `Hello`) instead of leaving that to the first use. It fails
-  right away if the bus can not be reached, and raises the
+  right away if the connection is refused, waits for a daemon that
+  does not answer (up to its timeouts), and raises the
   `Disconnected` error for a shared `default*` bus that is closed.
   A bus that was first used more than ~30s after opening it used to
   fail with `System.Error.ENOTCONN`, as the bus daemon had dropped
