@@ -3,6 +3,21 @@
 
 #define SDBUS_VTAB	"sd_bus_vtable"
 
+/* userdata of a vtable slot. sd-bus uses the vtable until it frees
+ * the slot, which is later than the unref of the Lua slot object if
+ * a handler of the slot does that: freed by vtab_ud_destroy */
+struct vtab_ud {
+	lua_State *L;
+	sd_bus_vtable *vt;
+};
+
+/* the handlers of a slot unref'ed by one of its handlers can still be
+ * called until that handler returns, the slottab is gone then */
+static int object_removed(sd_bus_error *ret_error)
+{
+	return sd_bus_error_set(ret_error, SD_BUS_ERROR_UNKNOWN_OBJECT, "object removed");
+}
+
 
 /** handle a callback error.
  * This function expects the error obj on the top of the stack. It will pop it.
@@ -64,13 +79,16 @@ static int prop_get_handler(sd_bus *bus,
 {
 	int ret, top;
 	const char *type;
-	lua_State *L = (lua_State *) userdata;
+	lua_State *L = ((struct vtab_ud*) userdata)->L;
 	top = lua_gettop(L);
 	sd_bus_slot *slot = sd_bus_get_current_slot(bus);
 
 	dbg("%s, %s, %s, slot: %p", path, interface, property, slot);
 
-	regtab_get(L, REG_SLOT_TABLE, slot);                    /* slottab */
+	if (regtab_get(L, REG_SLOT_TABLE, slot) != LUA_TTABLE) { /* slottab */
+		ret = object_removed(ret_error);
+		goto out;
+	}
 
 	lua_pushfstring(L, "p#%s", property);
 	ret = lua_rawget(L, -2);		                /* slottab, {type,get,set} */
@@ -128,14 +146,18 @@ static int prop_set_handler(sd_bus *bus,
 			    sd_bus_message *value, void *userdata, sd_bus_error *ret_error)
 {
 	int ret, nargs;
-	lua_State *L = (lua_State *) userdata;
+	lua_State *L = ((struct vtab_ud*) userdata)->L;
 	int top = lua_gettop(L);
 	sd_bus_slot *slot = sd_bus_get_current_slot(bus);
 	(void) path, (void) interface;
 
 	dbg("%s, %s, %s, slot: %p", path, interface, property, slot);
 
-	regtab_get(L, REG_SLOT_TABLE, slot);                    /* slottab */
+	if (regtab_get(L, REG_SLOT_TABLE, slot) != LUA_TTABLE) { /* slottab */
+		ret = object_removed(ret_error);
+		goto out;
+	}
+
 	lua_pushfstring(L, "p#%s", property);
 
 	ret = lua_rawget(L, -2);				/* slottab, {type,get,set} */
@@ -171,16 +193,22 @@ out:
 }
 
 /**
- * lookup the REG_VTAB[slot] table t, push the the handler t[3] and
- * the user_vtable onto the stack. Assign the signature typestring
- * t[1] if it non-nil.
+ * lookup the REG_VTAB[slot] table t, push t, the handler t[3] and
+ * the user_vtable onto the stack. Assign the result typestring
+ * t[2] if it non-nil.
+ *
+ * @return 0 if OK, -1 if the slot has no slottab (nothing is pushed)
  */
-static void push_method(lua_State *L, sd_bus_slot *slot, const char* member, const char **result)
+static int push_method(lua_State *L, sd_bus_slot *slot, const char* member, const char **result)
 {
 	int ret;
 	dbg("getting slottab with slot %p", slot);
 
-	regtab_get(L, REG_SLOT_TABLE, slot);                    /* slottab */
+	if (regtab_get(L, REG_SLOT_TABLE, slot) != LUA_TTABLE) { /* slottab */
+		lua_pop(L, 1);
+		return -1;
+	}
+
 	lua_pushfstring(L, "m#%s", member);			/* slottab, "m#member" */
 	ret = lua_rawget(L, -2);		                /* slottab, {sig,res,hdlr} */
 	assert(ret == LUA_TTABLE);
@@ -197,10 +225,11 @@ static void push_method(lua_State *L, sd_bus_slot *slot, const char* member, con
 	ret = lua_rawgeti(L, -1, 3);				/* slottab, {sig,res,hdlr}, handler */
 	assert(ret == LUA_TFUNCTION);
 
-	regtab_get(L, REG_VTAB_USER_ARG, slot);                 /* slottab, {type,get,set}, handler, user-arg */
-	/* remove slottab and memtab */
-	lua_remove(L, -3);
-	lua_remove(L, -3);					/* handler, {} */
+	regtab_get(L, REG_VTAB_USER_ARG, slot);                 /* slottab, {sig,res,hdlr}, handler, user-arg */
+	/* remove the slottab. the memtab stays, as it alone keeps the
+	 * result typestring alive if the handler unrefs the slot */
+	lua_remove(L, -4);					/* {sig,res,hdlr}, handler, user-arg */
+	return 0;
 }
 
 static int method_handler(sd_bus_message *call, void *userdata, sd_bus_error *ret_error)
@@ -209,13 +238,14 @@ static int method_handler(sd_bus_message *call, void *userdata, sd_bus_error *re
 	sd_bus_message *reply = NULL;
 	const char *result;
 
-	lua_State *L = (lua_State *) userdata;
+	lua_State *L = ((struct vtab_ud*) userdata)->L;
 	top = lua_gettop(L);
 	sd_bus *b = sd_bus_message_get_bus(call);
 	sd_bus_slot *slot = sd_bus_get_current_slot(b);
 	const char *mem = sd_bus_message_get_member(call);
 
-	push_method(L, slot, mem, &result);
+	if (push_method(L, slot, mem, &result) < 0)
+		return object_removed(ret_error);
 
 	nargs = msg_tolua(L, call, 0);
 
@@ -251,7 +281,7 @@ static int method_handler(sd_bus_message *call, void *userdata, sd_bus_error *re
 	}
 
 	if (result != NULL) {
-		ret = msg_fromlua(L, reply, result, top+1);
+		ret = msg_fromlua(L, reply, result, top+2);
 
 		if(ret<0) {
 			fprintf(stderr, "method %s: failed to convert result to %s: %s\n",
@@ -332,6 +362,13 @@ static void vtable_free(sd_bus_vtable *vt)
 		}
 	}
 	free(vt);
+}
+
+static void vtab_ud_destroy(void *userdata)
+{
+	struct vtab_ud *ud = (struct vtab_ud*) userdata;
+	vtable_free(ud->vt);
+	free(ud);
 }
 
 /* resize the given vtable to size i (excluding start and stop entries). */
@@ -617,7 +654,7 @@ int lsdbus_add_object_vtable(lua_State *L)
 {
 	int ret, slotref;
 	sd_bus_slot *slot;
-	struct lsdbus_slot *s;
+	struct vtab_ud *ud;
 	const char *interface, *path;
 
 	sd_bus *b = lua_checksdbus(L, 1);
@@ -743,12 +780,26 @@ reg_vtab:
 	dbg("------- vtable_dump end ------- ");
 #endif
 
-	ret = sd_bus_add_object_vtable(b, &slot, path, interface, vt, L);
+	ud = malloc(sizeof(*ud));
+
+	if (ud == NULL) {
+		lua_pushliteral(L, "failed to allocate vtable userdata");
+		goto fail;
+	}
+
+	ud->L = L;
+	ud->vt = vt;
+
+	ret = sd_bus_add_object_vtable(b, &slot, path, interface, vt, ud);
 
 	if (ret < 0) {
+		free(ud);
 		lua_pushfstring(L, "failed to add vtable: %s", strerror(-ret));
 		goto fail;
 	}
+
+	/* from here on the slot owns ud and vt */
+	sd_bus_slot_set_destroy_callback(slot, vtab_ud_destroy);
 
 	dbg("sd_bus_add_object_vtable slot <%p>", slot);
 
@@ -763,9 +814,7 @@ reg_vtab:
 	regtab_store(L, REG_SLOT_TABLE, slot, -1);
 	luaL_unref(L, LUA_REGISTRYINDEX, slotref);
 
-	s = __lsdbus_slot_push(L, slot, LSDBUS_SLOT_TYPE_VTAB);
-	s->vt = vt;
-	return 1;
+	return lsdbus_slot_push(L, slot, LSDBUS_SLOT_TYPE_VTAB);
 fail:
 	luaL_unref(L, LUA_REGISTRYINDEX, slotref);
 	vtable_free(vt);
@@ -909,7 +958,7 @@ int lsdbus_negotiate_credentials(lua_State *L)
 	return 0;
 }
 
-struct lsdbus_slot* __lsdbus_slot_push(lua_State *L, sd_bus_slot *slot, uint32_t flags)
+int lsdbus_slot_push(lua_State *L, sd_bus_slot *slot, uint32_t flags)
 {
 	struct lsdbus_slot *s = (struct lsdbus_slot*) lua_newuserdata(L, sizeof(struct lsdbus_slot));
 	s->slot = slot;
@@ -917,12 +966,6 @@ struct lsdbus_slot* __lsdbus_slot_push(lua_State *L, sd_bus_slot *slot, uint32_t
 	luaL_setmetatable(L, SLOT_MT);
 	dbg("slot_push: <%p, %p>, type:0x%x (sz: %lu)",
 	    s, s->slot, (s->flags & LSDBUS_SLOT_TYPE_MASK), sizeof(struct lsdbus_slot));
-	return s;
-}
-
-int lsdbus_slot_push(lua_State *L, sd_bus_slot *slot, uint32_t flags)
-{
-	__lsdbus_slot_push(L, slot, flags);
 	return 1;
 }
 
@@ -937,15 +980,6 @@ int lsdbus_slot_gc(lua_State *L)
 	switch(type) {
 	case LSDBUS_SLOT_TYPE_VTAB:
 	case LSDBUS_SLOT_TYPE_ASYNC:
-		regtab_clear(L,	REG_SLOT_TABLE, s->slot);
-		sd_bus_slot_unref(s->slot);
-
-		if (type == LSDBUS_SLOT_TYPE_VTAB)
-			vtable_free(s->vt);
-
-		s->slot = NULL;
-		s->vt = NULL;
-		break;
 	case LSDBUS_SLOT_TYPE_MATCH:
 		regtab_clear(L, REG_SLOT_TABLE, s->slot);
 		sd_bus_slot_unref(s->slot);
@@ -979,12 +1013,7 @@ int lsdbus_slot_unref(lua_State *L)
 	case LSDBUS_SLOT_TYPE_MATCH:
 		regtab_clear(L,	REG_SLOT_TABLE, s->slot);
 		sd_bus_slot_unref(s->slot);
-
-		if (type == LSDBUS_SLOT_TYPE_VTAB)
-			vtable_free(s->vt);
-
 		s->slot = NULL;
-		s->vt = NULL;
 		break;
 	default:
 		dbg("invalid slot type (flags 0x%x)", s->flags);

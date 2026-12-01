@@ -1254,6 +1254,10 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- a server object can be removed from one of its own handlers
+  (`vt:unref()`), which used to crash. A handler of it that is called
+  after that, e.g. a getter via `emit_properties_changed`, fails with
+  `org.freedesktop.DBus.Error.UnknownObject` ("object removed").
 - added `lsdbus.watch_name(bus, name, callback)`: calls `callback`
   from the event loop with the current owner of a bus name and on
   every change of it (see [Watching a bus name](#watching-a-bus-name)).
