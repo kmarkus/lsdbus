@@ -90,15 +90,61 @@ static int evsrc_get_enabled(lua_State *L)
 	return 1;
 }
 
+/* the signals blocked for event sources (the mask is per thread):
+ * number of sources, and if the signal was blocked before the first.
+ * It may be in use by another source, also of another bus, or have
+ * been blocked by the application. */
+static __thread struct {
+	unsigned int cnt;
+	int was_blocked;
+} sigref[NSIG];
+
+/* block sig for an event source. returns 0 or -errno */
+static int sig_block(int sig)
+{
+	sigset_t ss, old;
+
+	if (sig <= 0 || sig >= NSIG)
+		return -EINVAL;
+
+	if (sigref[sig].cnt == 0) {
+		if (sigemptyset(&ss) < 0 || sigaddset(&ss, sig) < 0 ||
+		    sigprocmask(SIG_BLOCK, &ss, &old) < 0)
+			return -errno;
+
+		sigref[sig].was_blocked = sigismember(&old, sig) == 1;
+	}
+
+	sigref[sig].cnt++;
+	return 0;
+}
+
+/* undo sig_block */
+static void sig_unblock(int sig)
+{
+	sigset_t ss;
+
+	if (sig <= 0 || sig >= NSIG || sigref[sig].cnt == 0)
+		return;
+
+	if (--sigref[sig].cnt > 0 || sigref[sig].was_blocked)
+		return;
+
+	sigemptyset(&ss);
+	sigaddset(&ss, sig);
+	sigprocmask(SIG_UNBLOCK, &ss, NULL);
+}
+
 static void evsrc_destroy(lua_State *L, sd_event_source *evsrc)
 {
-	int ret = sd_event_source_get_signal(evsrc);
-	if (ret > 0) {
-		sigset_t ss;
-		sigemptyset(&ss);
-		sigaddset(&ss, ret);
-		sigprocmask(SIG_UNBLOCK, &ss, NULL);
-	}
+	pid_t pid;
+	int sig = sd_event_source_get_signal(evsrc);
+
+	if (sig > 0)
+		sig_unblock(sig);
+	else if (sd_event_source_get_child_pid(evsrc, &pid) >= 0)
+		sig_unblock(SIGCHLD);
+
 	regtab_clear(L, REG_EVSRC_TABLE, evsrc);
 	sd_event_source_unref(evsrc);
 }
@@ -359,7 +405,6 @@ static int evl_sig_callback(sd_event_source *s, const struct signalfd_siginfo *s
 int evl_add_signal(lua_State *L)
 {
 	int ret, sig;
-	sigset_t ss;
 	sd_event_source *source, **sourcep;
 
 	sig = luaL_checkinteger(L, 2);
@@ -369,16 +414,17 @@ int evl_add_signal(lua_State *L)
 
 	dbg("adding signal %d", sig);
 
-	if (sigemptyset(&ss) < 0 || sigaddset(&ss, sig))
-		luaL_error(L, "sigemptyset failed: %m");
+	ret = sig_block(sig);
 
-	if (sigprocmask(SIG_BLOCK, &ss, NULL) < 0)
-		luaL_error(L, "sigprocmask failed: %m");
+	if (ret<0)
+		luaL_error(L, "blocking signal %d failed: %s", sig, strerror(-ret));
 
 	ret = sd_event_add_signal(loop, &source, sig, evl_sig_callback, evl_cb_userdata(L));
 
-	if (ret<0)
+	if (ret<0) {
+		sig_unblock(sig);
 		luaL_error(L, "adding signal failed: %s", strerror(-ret));
+	}
 
 	regtab_store(L,	REG_EVSRC_TABLE, source, 3);
 
@@ -606,7 +652,6 @@ int evl_add_child(lua_State *L)
 {
 	int options, ret;
 	pid_t pid;
-	sigset_t ss;
 	sd_event_source *source, **sourcep;
 
 	pid = luaL_checkinteger(L, 2);
@@ -615,18 +660,19 @@ int evl_add_child(lua_State *L)
 
 	sd_event *loop = evl_get(L, lua_checklsdbus(L, 1));
 
-	if (sigemptyset(&ss) < 0 || sigaddset(&ss, SIGCHLD))
-		luaL_error(L, "sigemptyset/sigaddset failed: %m");
+	ret = sig_block(SIGCHLD);
 
-	if (sigprocmask(SIG_BLOCK, &ss, NULL) < 0)
-		luaL_error(L, "sigprocmask failed: %m");
+	if (ret<0)
+		luaL_error(L, "blocking SIGCHLD failed: %s", strerror(-ret));
 
 	dbg("add callback for pid %i (%i)", pid, options);
 
 	ret = sd_event_add_child(loop, &source, pid, options, evl_child_callback, evl_cb_userdata(L));
 
-	if (ret<0)
+	if (ret<0) {
+		sig_unblock(SIGCHLD);
 		luaL_error(L, "adding child pid event src failed: %s", strerror(-ret));
+	}
 
 	regtab_store(L,	REG_EVSRC_TABLE, source, 4);
 

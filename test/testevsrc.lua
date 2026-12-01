@@ -158,6 +158,45 @@ function TestEvSrc:TestAddSignal()
    evsrc:unref()
 end
 
+-- is sig blocked in this thread? from the SigBlk mask in /proc
+local function is_blocked(sig)
+   for line in io.lines("/proc/self/status") do
+      local mask = line:match("^SigBlk:%s+(%x+)")
+      if mask then
+	 local pos = #mask - math.floor((sig-1) / 4)
+	 local digit = tonumber(mask:sub(pos, pos), 16)
+	 return math.floor(digit / 2^((sig-1) % 4)) % 2 == 1
+      end
+   end
+end
+
+-- a signal stays blocked as long as one of its sources exists, and
+-- is as it was before once the last one is gone
+function TestEvSrc:TestSignalMask()
+   local own_bus = { default='new', default_system='system', default_user='user' }
+   local b2 = lsdb.open(own_bus[testconf.bus] or testconf.bus)
+   local sig = lsdb.SIGUSR2
+   local before = is_blocked(sig)
+
+   local evsrc = b:add_signal(sig, function() end)
+   local evsrc2 = b2:add_signal(sig, function() end)
+   lu.assert_true(is_blocked(sig))
+   evsrc:unref()
+   lu.assert_true(is_blocked(sig))
+   evsrc2:unref()
+   lu.assert_equals(is_blocked(sig), before)
+
+   -- a child source blocks SIGCHLD (17), here for the test itself
+   local f = assert(io.open("/proc/self/stat"))
+   local pid = f:read("*n")
+   f:close()
+   before = is_blocked(17)
+   evsrc = b:add_child(pid, lsdb.WEXITED, function() end)
+   lu.assert_true(is_blocked(17))
+   evsrc:unref()
+   lu.assert_equals(is_blocked(17), before)
+end
+
 function TestEvSrc:TestAddChild()
    if not have_unistd then lu.skip("no luaposix") end
 
