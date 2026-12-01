@@ -672,10 +672,16 @@ static int vtable_add_property(lua_State *L, sd_bus_vtable *vt, int slotref)
 	if(!setter) {
 		*vt = (sd_bus_vtable) SD_BUS_PROPERTY( member, type, getter, 0,
 						       SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE);
-	} else {
+	} else if (has_lua_getter) {
 		*vt = (sd_bus_vtable) SD_BUS_WRITABLE_PROPERTY( member, type, getter, setter, 0,
 								SD_BUS_VTABLE_UNPRIVILEGED |
 								SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE);
+	} else {
+		/* write-only. explicit: not part of GetAll, which calls
+		 * each getter and fails as a whole if one of them does */
+		*vt = (sd_bus_vtable) SD_BUS_WRITABLE_PROPERTY( member, type, getter, setter, 0,
+								SD_BUS_VTABLE_UNPRIVILEGED |
+								SD_BUS_VTABLE_PROPERTY_EXPLICIT);
 	}
 
 	/* populate slottab */

@@ -59,6 +59,19 @@ function TestServer:TestCallWithRet()
    lu.assert_equals(p3('pow', -333), 110889)
 end
 
+function TestServer:TestGetAll()
+   local p = proxy.new(b, 'lsdbus.test', '/props', 'lsdbus.test.props0')
+
+   -- a write-only property is not part of it
+   lu.assert_equals(p:GetAll(), { Ro="ro", Rw=1 })
+   lu.assert_equals(p:GetAll('read'), { Ro="ro" })
+   lu.assert_equals(p:GetAllr(), { Ro={"s", "ro"}, Rw={"i", 1} })
+
+   -- but can be written, and not read
+   p.Wo = "write-only-string"
+   lu.assert_error_msg_matches(".*NotSupported.*write%-only property.*", function() return p.Wo end)
+end
+
 function TestServer:TestCallAsync()
    local function assert_call_async(proxy, func, argtab, restab)
       local have_res = false

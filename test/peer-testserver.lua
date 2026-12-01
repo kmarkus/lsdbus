@@ -230,13 +230,36 @@ local interface = {
    }
 }
 
+-- GetAll needs an interface whose getters all work
+local props_interface = {
+   name="lsdbus.test.props0",
+   properties={
+      Ro={
+	 access="read",
+	 type="s",
+	 get=function() return "ro" end,
+      },
+      Rw={
+	 access="readwrite",
+	 type="i",
+	 get=function(vt) return vt.rw or 1 end,
+	 set=function(vt, val) vt.rw = val end,
+      },
+      Wo={
+	 access="write",
+	 type="s",
+	 set=function(vt, val) vt.wo = val end,
+      },
+   },
+}
+
 local function emit_time(b)
    b:emit_signal(S.path, S.intf, "Time", "x", os.time())
 
 end
 
 local b
-local vt1, vt2, vt3
+local vt1, vt2, vt3, vtp
 local evsrcs = {}
 
 local function reload()
@@ -247,10 +270,12 @@ local function reload()
    if vt1 then vt1:unref() end
    if vt2 then vt2:unref() end
    if vt3 then vt3:unref() end
+   if vtp then vtp:unref() end
 
    vt1 = lsdb.server.new(b, "/1", interface)
    vt2 = lsdb.server.new(b, "/2", interface)
    vt3 = lsdb.server.new(b, "/3", interface)
+   vtp = lsdb.server.new(b, "/props", props_interface)
 
    vt1:emitAllPropertiesChanged(filter_props)
    vt2:emitAllPropertiesChanged(filter_props)
