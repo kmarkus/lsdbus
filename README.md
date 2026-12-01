@@ -1259,6 +1259,9 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- `vt(METHOD, ...)` on the object returned by `lsdbus.server.new`
+  calls the method handler locally, as documented. It used to fail
+  with "attempt to call a table value".
 - `lsdbus.open` completes the connection to the bus (authentication
   and `Hello`) instead of leaving that to the first use. It fails
   right away if the bus can not be reached, and raises the

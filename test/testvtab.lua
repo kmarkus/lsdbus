@@ -65,6 +65,23 @@ function TestVtab:TestRegObjInvalidVtab()
    lu.assertErrorMsgContains("method frub, arg 1: invalid direction pony", test9)
 end
 
+-- handlers can be called locally, also as vt(method, ...)
+function TestVtab:TestLocalCall()
+   local vt = lsdb.server.new(b, "/", {
+      name="a.b",
+      methods={
+	 inc={
+	    { direction='in', name='x', type='i' },
+	    { direction='out', name='res', type='i' },
+	    handler=function(_, x) return x + 1 end
+	 },
+      },
+   })
+   lu.assert_equals(vt:call('inc', 1), 2)
+   lu.assert_equals(vt('inc', 2), 3)
+   vt:unref()
+end
+
 -- member names that are no strings, also via the plumbing API
 function TestVtab:TestRegObjInvalidMemberName()
    local function hdlr() end

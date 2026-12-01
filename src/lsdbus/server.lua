@@ -114,7 +114,8 @@ end
 function srv.new(bus, path, intf, errh)
    local o = {}
    srv.initialize(o, bus, path, intf, errh)
-   return setmetatable(o, { __index=srv })
+   -- __call is a metamethod only if it is a field of the metatable
+   return setmetatable(o, { __index=srv, __call=srv.__call })
 end
 
 -- direct method handler invocation without vt arg
