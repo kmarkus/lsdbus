@@ -742,6 +742,7 @@ static const luaL_Reg lsdbus_bus_m [] = {
     lua_pushinteger(L, s);\
     lua_setfield(L, -2, #s);
 
+__attribute__((visibility("default")))
 int luaopen_lsdbus_core(lua_State *L)
 {
 	lua_getglobal(L, "jit");

@@ -115,7 +115,9 @@ target_compile_options(core PRIVATE -Wall -Wextra)
 target_compile_definitions(core PRIVATE LIBSYSTEMD_VERSION=${SYSTEMD_VERSION} ${MXML_COMPILE_DEFS})
 target_include_directories(core PRIVATE ${LUA_INCLUDE_DIRS} ${COMPAT53_DIR} ${MXML_INCLUDE_DIRS} ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(core ${SYSTEMD_LIBRARIES} ${MXML_LIBRARIES})
-set_target_properties(core PROPERTIES PREFIX "")
+# only luaopen_lsdbus_core is exported: generic names like regtab_get
+# or luaL_checkpath could clash with those of other modules
+set_target_properties(core PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
 install(TARGETS core LIBRARY DESTINATION ${LSDBUS_INST_DIR})
 
 install(FILES
