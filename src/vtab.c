@@ -528,7 +528,9 @@ static char* lua_getstrfield(lua_State *L, int index,
 
 	dbg("%s: tolstring len: %zu, tmp: '%s'", member, l, tmp);
 
-	res = calloc(1, l+1);
+	/* two NULs: sd-bus reads "names", a list of NUL terminated
+	 * strings, up to an empty one. the caller may give none */
+	res = calloc(1, l+2);
 
 	if (res == NULL) {
 		lua_pushfstring(L, "%s: failed to alloc memory for field %s value", member, field);
