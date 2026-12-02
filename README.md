@@ -320,6 +320,10 @@ it and converts it back to Lua (the example below uses the small
   later, where a `t` value of 2^63 or more reads back as a negative
   number. On Lua 5.1 and 5.2 numbers are doubles: values beyond 2^53
   lose precision (LuaJIT: see below).
+- a D-Bus *string* (`s`, `o`, `g`) ends at its first NUL byte. NUL
+  bytes at the end of a Lua string (the padding of a fixed-size field)
+  are dropped: `"foo\0\0"` is sent as `"foo"`. A NUL byte followed by
+  other data is an error, as that data would be lost.
 - a *file descriptor* in the results of `bus:call` (and thus of the
   proxy calls) is a duplicate that belongs to the caller, which must
   close it (e.g. with `posix.unistd.close` of luaposix), also if it
@@ -1300,8 +1304,10 @@ any actions requiring the bus before exiting the loop.
 - write-only properties are no longer part of `GetAll` (they are
   flagged `SD_BUS_VTABLE_PROPERTY_EXPLICIT`). `GetAll` used to fail
   for an interface with a write-only property.
-- a string with a NUL byte is rejected with an error when it is
-  converted to a D-Bus string. It used to be cut off at that byte.
+- **BREAKING**: a string with data after a NUL byte is rejected with
+  an error when it is converted to a D-Bus string. It used to be cut
+  off at that byte. NUL bytes at its end (the padding of a fixed-size
+  field) are dropped as before.
 - **BREAKING**: a file descriptor (`h`) in the results of `bus:call`
   is a duplicate owned by the caller, which must close it. It used
   to be closed already when `bus:call` returned (see

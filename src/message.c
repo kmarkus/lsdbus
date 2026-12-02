@@ -676,10 +676,14 @@ int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
 				return -1;
 			}
 
-			/* would be cut off there */
-			if (strlen(x) != len) {
-				lua_pushfstring(L, "bad argument #%d (string contains a NUL byte)", stpos);
-				return -1;
+			/* a D-Bus string ends at its first NUL byte. NUL
+			 * padding goes without loss, anything else after
+			 * that byte would be cut off */
+			for (size_t i = strlen(x); i < len; i++) {
+				if (x[i] != '\0') {
+					lua_pushfstring(L, "bad argument #%d (string has data after a NUL byte)", stpos);
+					return -1;
+				}
 			}
 
 			dbg("append string %s", x);

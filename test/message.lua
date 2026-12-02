@@ -275,12 +275,27 @@ function TestMsg:TestSignatureTooLong()
 				string.rep("i", 300), unpack(args))
 end
 
--- a D-Bus string can not hold a NUL byte
+-- a D-Bus string ends at its first NUL byte: NUL padding is dropped,
+-- data after a NUL byte is an error
 function TestMsg:TestStringWithNUL()
-   local exp_err = "bad argument #3 (string contains a NUL byte)"
+   local exp_err = "bad argument #3 (string has data after a NUL byte)"
    lu.assert_error_msg_contains(exp_err, b.testmsg, b, "s", "ab\0cd")
-   lu.assert_error_msg_contains("string contains a NUL byte", b.testmsg, b, "a{ss}", { ["k\0"]="v" })
+   lu.assert_error_msg_contains(exp_err, b.testmsg, b, "s", "a\0b")
+   lu.assert_error_msg_contains(exp_err, b.testmsg, b, "s", "a\0\0b")
+   lu.assert_error_msg_contains(exp_err, b.testmsg, b, "s", "\0a")
+   lu.assert_error_msg_contains(exp_err, b.testmsg, b, "o", "/a\0/b")
+   lu.assert_error_msg_contains("string has data after a NUL byte", b.testmsg, b, "a{ss}", { ["k\0x"]="v" })
+   lu.assert_error_msg_contains("string has data after a NUL byte", b.testmsg, b, "a{ss}", { k="v\0x" })
+
    lu.assert_equals(b:testmsg("s", ""), "")
+   lu.assert_equals(b:testmsg("s", "abc\0"), "abc")
+   lu.assert_equals(b:testmsg("s", "abc\0\0\0"), "abc")
+   lu.assert_equals(b:testmsg("s", "\0"), "")
+   lu.assert_equals(b:testmsg("s", "\0\0\0\0"), "")
+   lu.assert_equals(b:testmsg("o", "/a/b\0\0"), "/a/b")
+   lu.assert_equals(b:testmsg("g", "a{sv}\0"), "a{sv}")
+   lu.assert_equals(b:testmsg("a{ss}", { ["k\0"]="v\0\0" }), { k="v" })
+   lu.assert_equals(b:testmsg("a{sv}", { Tag={ "s", "***\0\0\0" } }), { Tag="***" })
 end
 
 -- values sd-bus refuses to append
