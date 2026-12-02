@@ -253,13 +253,85 @@ local props_interface = {
    },
 }
 
+-- results that can not be converted to D-Bus
+local unpack = table.unpack or unpack
+
+local badres_interface = {
+   name="lsdbus.test.badres0",
+   methods={
+      Ret={
+	 {direction="out", name="result", type="s"},
+	 handler=function() return "a\0b" end
+      },
+      RetDict={
+	 {direction="out", name="result", type="a{sa{ss}}"},
+	 handler=function() return { outer={ ok="x", Tag="a\0b" } } end
+      },
+      -- emit PropertiesChanged of props, return the error message or ""
+      Emit={
+	 {direction="in", name="props", type="as"},
+	 {direction="out", name="err", type="s"},
+	 handler=function(vt, props)
+	    local ok, err = pcall(vt.emitPropertiesChanged, vt, unpack(props))
+	    return ok and "" or tostring(err)
+	 end
+      },
+   },
+   properties={
+      Ok={
+	 access="read",
+	 type="s",
+	 get=function() return "ok" end,
+      },
+      Str={
+	 access="read",
+	 type="s",
+	 get=function() return "a\0b" end,
+      },
+      Dict={
+	 access="read",
+	 type="a{sv}",
+	 get=function() return lsdb.tovariant2({ Good="x", Tag="a\0b" }) end,
+      },
+      -- in the error message: a '|', a non-ASCII and a control character
+      Typestr={
+	 access="read",
+	 type="v",
+	 get=function() return { "|\195\164\1", 1 } end,
+      },
+      Raise={
+	 access="read",
+	 type="s",
+	 get=function() error("lsdbus.test.Boom|kaputt") end,
+      },
+      -- its getter emits a property that fails
+      Nested={
+	 access="read",
+	 type="s",
+	 get=function(vt)
+	    local ok, err = pcall(vt.emitPropertiesChanged, vt, "Str")
+	    return ok and "inner emit did not fail" or err
+	 end,
+      },
+   },
+}
+
+-- GetAll with one getter that fails
+local badall_interface = {
+   name="lsdbus.test.badres1",
+   properties={
+      Ok=badres_interface.properties.Ok,
+      Dict=badres_interface.properties.Dict,
+   },
+}
+
 local function emit_time(b)
    b:emit_signal(S.path, S.intf, "Time", "x", os.time())
 
 end
 
 local b
-local vt1, vt2, vt3, vtp
+local vt1, vt2, vt3, vtp, vtb, vta
 local evsrcs = {}
 
 local function reload()
@@ -271,11 +343,15 @@ local function reload()
    if vt2 then vt2:unref() end
    if vt3 then vt3:unref() end
    if vtp then vtp:unref() end
+   if vtb then vtb:unref() end
+   if vta then vta:unref() end
 
    vt1 = lsdb.server.new(b, "/1", interface)
    vt2 = lsdb.server.new(b, "/2", interface)
    vt3 = lsdb.server.new(b, "/3", interface)
    vtp = lsdb.server.new(b, "/props", props_interface)
+   vtb = lsdb.server.new(b, "/badres", badres_interface)
+   vta = lsdb.server.new(b, "/badres", badall_interface)
 
    vt1:emitAllPropertiesChanged(filter_props)
    vt2:emitAllPropertiesChanged(filter_props)

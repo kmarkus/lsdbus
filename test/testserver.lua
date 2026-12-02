@@ -619,6 +619,102 @@ function TestServer:TestGetRaw()
    lu.assert_equals(p1:Getr("DictOfStrVar"), { 'a{sv}', { a={ 's', 'x' } } })
 end
 
+-- a result that can not be converted: the error names the handler
+-- and the reason
+local BADRES = { 'lsdbus.test', '/badres', 'lsdbus.test.badres0' }
+local NUL_ERR = "%(string has data after a NUL byte%)"
+
+local function badres_get(prop)
+   local ok, e = b:call(BADRES[1], BADRES[2], lsdb.PropIntf, 'Get', 'ss', BADRES[3], prop)
+   lu.assert_false(ok)
+   return e[1], e[2]
+end
+
+function TestServer:TestBadResultGet()
+   local name, msg = badres_get("Str")
+   lu.assert_equals(name, "org.freedesktop.DBus.Error.Failed")
+   lu.assert_str_matches(msg, "invalid return value of property Str: bad argument #%d+ " .. NUL_ERR)
+
+   -- with the key of the dict entry
+   name, msg = badres_get("Dict")
+   lu.assert_equals(name, "org.freedesktop.DBus.Error.Failed")
+   lu.assert_str_matches(msg, "invalid return value of property Dict: bad argument #%d+ "
+			 .. NUL_ERR .. " %(dict key 'Tag'%)")
+
+   -- parts of a value in the reason: ASCII without '|'
+   name, msg = badres_get("Typestr")
+   lu.assert_equals(name, "org.freedesktop.DBus.Error.Failed")
+   lu.assert_str_contains(msg, "invalid return value of property Typestr: ")
+   lu.assert_str_contains(msg, "typestr '????'")
+   lu.assert_nil(msg:find("[^\32-\126]"))
+   lu.assert_nil(msg:find("|", 1, true))
+
+   -- the others are not affected
+   lu.assert_equals(select(2, b:call(BADRES[1], BADRES[2], lsdb.PropIntf, 'Get', 'ss', BADRES[3], "Ok")), "ok")
+end
+
+-- GetAll fails as a whole: the error says with which property
+function TestServer:TestBadResultGetAll()
+   local ok, e = b:call(BADRES[1], BADRES[2], lsdb.PropIntf, 'GetAll', 's', 'lsdbus.test.badres1')
+   lu.assert_false(ok)
+   lu.assert_equals(e[1], "org.freedesktop.DBus.Error.Failed")
+   lu.assert_str_matches(e[2], "invalid return value of property Dict: bad argument #%d+ "
+			 .. NUL_ERR .. " %(dict key 'Tag'%)")
+end
+
+function TestServer:TestBadResultMethod()
+   local ok, e = b:call(BADRES[1], BADRES[2], BADRES[3], 'Ret')
+   lu.assert_false(ok)
+   lu.assert_equals(e[1], "org.freedesktop.DBus.Error.InvalidArgs")
+   lu.assert_str_matches(e[2], "invalid return value of method Ret: bad argument #%d+ " .. NUL_ERR)
+
+   ok, e = b:call(BADRES[1], BADRES[2], BADRES[3], 'RetDict')
+   lu.assert_false(ok)
+   lu.assert_str_matches(e[2], "invalid return value of method RetDict: bad argument #%d+ "
+			 .. NUL_ERR .. " %(dict key 'outer'/'Tag'%)")
+end
+
+-- emit_properties_changed raises with the reason a getter failed:
+-- sd-bus returns an errno only (Failed is EACCES: "Permission denied")
+function TestServer:TestBadResultEmit()
+   local function emit(...)
+      local ok, err = b:call(BADRES[1], BADRES[2], BADRES[3], 'Emit', 'as', {...})
+      lu.assert_true(ok, lu.prettystr(err))
+      return err
+   end
+
+   lu.assert_equals(emit("Ok"), "")
+
+   local err = emit("Ok", "Str")
+   lu.assert_str_matches(err, ".*emit_properties_changed failed: invalid return value of property Str: "
+			 .. "bad argument #%d+ " .. NUL_ERR)
+   lu.assert_nil(err:find("Permission denied", 1, true))
+
+   lu.assert_str_matches(emit("Dict"), ".*emit_properties_changed failed: invalid return value of "
+			 .. "property Dict: .*" .. NUL_ERR .. " %(dict key 'Tag'%)")
+
+   -- a getter that raises. no '|': the error is no D-Bus error
+   err = emit("Raise")
+   lu.assert_str_matches(err, ".*emit_properties_changed failed: getter of property Raise failed: "
+			 .. "lsdbus%.test%.Boom: kaputt")
+   lu.assert_nil(err:find("|", 1, true))
+
+   -- without a getter that failed: the errno
+   local errno = emit("NoSuchProperty"):match("emit_properties_changed failed: (.*)")
+   lu.assert_str_matches(errno, "[%a ]+")
+
+   -- the failure of an emit in a getter is not the one of the outer
+   -- emit, which finds no such property after that getter
+   lu.assert_equals(emit("Nested"), "")
+   lu.assert_str_matches(emit("Nested", "NoSuchProperty"), ".*emit_properties_changed failed: " .. errno)
+   lu.assert_str_contains(emit("Nested", "Raise"), "getter of property Raise failed: ")
+
+   -- the inner emit has failed with its reason
+   local ok, inner = b:call(BADRES[1], BADRES[2], lsdb.PropIntf, 'Get', 'ss', BADRES[3], "Nested")
+   lu.assert_true(ok)
+   lu.assert_str_contains(inner, "emit_properties_changed failed: invalid return value of property Str: ")
+end
+
 function TestServer:TestFindProxyUnique()
    local ok, prx = lsdb.find_proxy(b, 'lsdbus.test', '/1', 'lsdbus.test.testintf0')
    lu.assert_true(ok)

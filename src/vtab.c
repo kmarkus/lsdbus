@@ -1,7 +1,16 @@
 #include <stdlib.h>
+#include <stdarg.h>
 #include "lsdbus.h"
 
 #define SDBUS_VTAB	"sd_bus_vtable"
+
+/* size of the error messages composed here */
+#define VT_ERRMSG_MAX	512
+
+/* where a getter leaves the reason of its failure while
+ * lsdbus_emit_prop_changed runs (VT_ERRMSG_MAX bytes), otherwise
+ * NULL: sd-bus passes on an errno only */
+static __thread char *emit_reason;
 
 /* userdata of a vtable slot. sd-bus uses the vtable until it frees
  * the slot, which is later than the unref of the Lua slot object if
@@ -30,6 +39,47 @@ static const char* errstr(lua_State *L)
 {
 	const char *s = lua_tostring(L, -1);
 	return s ? s : "-";
+}
+
+/* make msg fit for a D-Bus error message and for a Lua error that
+ * is not taken for a D-Bus error ("name|message"): ASCII without
+ * '|'. A reason can hold parts of a value, e.g. a typestring */
+static void errmsg_clean(char *msg)
+{
+	for (; *msg; msg++) {
+		if (*msg == '\n' || *msg == '\t')
+			continue;
+
+		if (*msg < 0x20 || *msg > 0x7e || *msg == '|')
+			*msg = '?';
+	}
+}
+
+/* set the error of a result that can not be converted to D-Bus,
+ * which is the fault of the handler: say which one and why */
+static void result_error(sd_bus_error *ret_error, const char *name,
+			 const char *what, const char *member, const char *reason)
+{
+	char msg[VT_ERRMSG_MAX];
+
+	snprintf(msg, sizeof(msg), "invalid return value of %s %s: %s", what, member, reason);
+	errmsg_clean(msg);
+	sd_bus_error_set(ret_error, name, msg);
+}
+
+/* keep the reason a getter failed for lsdbus_emit_prop_changed */
+__attribute__((format(printf, 1, 2)))
+static void emit_note(const char *fmt, ...)
+{
+	va_list ap;
+
+	if (emit_reason == NULL)
+		return;
+
+	va_start(ap, fmt);
+	vsnprintf(emit_reason, VT_ERRMSG_MAX, fmt, ap);
+	va_end(ap);
+	errmsg_clean(emit_reason);
 }
 
 /** handle a callback error.
@@ -190,8 +240,16 @@ static int prop_get_handler(sd_bus *bus,
 		default:
 			fprintf(stderr, "property %s get: failed to convert result: %s\n",
 				property, errstr(L));
-			sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "invalid return value");
+			result_error(ret_error, SD_BUS_ERROR_FAILED, "property", property, errstr(L));
 		}
+
+		/* the conversion error names the property already */
+		if (c.stage == VT_LOOKUP || c.stage == VT_CALL)
+			emit_note("getter of property %s failed: %s: %s", property,
+				  ret_error->name ? ret_error->name : "-",
+				  ret_error->message ? ret_error->message : "-");
+		else
+			emit_note("%s", ret_error->message ? ret_error->message : "-");
 	}
 
 	lua_settop(L, top);
@@ -405,7 +463,7 @@ static int method_handler(sd_bus_message *call, void *userdata, sd_bus_error *re
 		case VT_RESULT:
 			fprintf(stderr, "method %s: failed to convert result: %s\n",
 				mem, errstr(L));
-			sd_bus_error_set(ret_error, SD_BUS_ERROR_INVALID_ARGS, "invalid return value");
+			result_error(ret_error, SD_BUS_ERROR_INVALID_ARGS, "method", mem, errstr(L));
 			break;
 		case VT_SEND:
 			fprintf(stderr, "method %s: sd_bus_send failed: %s\n", mem, errstr(L));
@@ -973,6 +1031,7 @@ int lsdbus_emit_prop_changed(lua_State *L)
 {
 	int ret;
 	lua_State *prev;
+	char reason[VT_ERRMSG_MAX], *prev_reason;
 	int nprops = lua_gettop(L) - 3;
 	sd_bus *b = lua_checksdbus(L, 1);
 	const char *path = luaL_checkpath(L, 2);
@@ -984,14 +1043,20 @@ int lsdbus_emit_prop_changed(lua_State *L)
 
 	props[nprops] = NULL;
 
-	/* calls the getters of the properties */
+	/* calls the getters of the properties. a getter can emit too,
+	 * hence the reason is per call */
 	prev = evl_L;
 	evl_L = L;
+	prev_reason = emit_reason;
+	emit_reason = reason;
+	reason[0] = '\0';
 	ret = sd_bus_emit_properties_changed_strv(b, path, intf, (char**) props);
+	emit_reason = prev_reason;
 	evl_L = prev;
 
 	if (ret < 0)
-		luaL_error(L, "emit_properties_changed failed: %s", strerror(-ret));
+		luaL_error(L, "emit_properties_changed failed: %s",
+			   reason[0] ? reason : strerror(-ret));
 
 	return 0;
 }

@@ -307,12 +307,6 @@ int push_sd_bus_error(lua_State* L, const sd_bus_error* err)
 
 #include <stdbool.h>
 
-#define ELEMENTSOF(x)                                                   \
-        (__builtin_choose_expr(                                         \
-                !__builtin_types_compatible_p(typeof(x), typeof(&*(x))), \
-                sizeof(x)/sizeof((x)[0]),                               \
-                (void)0))
-
 #define assert_return(expr, r) do { } while (0)
 
 typedef struct {
@@ -321,6 +315,7 @@ typedef struct {
         unsigned n_array;
 	int stackpos;
 	int top;
+	int keypos;	/* dict entry: stack index of its key, else -1 */
 } TypeStack;
 
 static int type_stack_push(TypeStack *stack,
@@ -330,7 +325,8 @@ static int type_stack_push(TypeStack *stack,
 			   unsigned n_struct,
 			   unsigned n_array,
 			   int stackpos,
-			   int top) {
+			   int top,
+			   int keypos) {
         assert(stack);
         assert(max > 0);
 
@@ -342,6 +338,7 @@ static int type_stack_push(TypeStack *stack,
         stack[*i].n_array = n_array;
 	stack[*i].stackpos = stackpos;
 	stack[*i].top = top;
+	stack[*i].keypos = keypos;
         (*i)++;
 
         return 0;
@@ -493,24 +490,12 @@ static int signature_element_length(const char *s, size_t *l) {
         return signature_element_length_internal(s, true, 0, 0, l);
 }
 
-/**
- * msg_fromlua
- *
- * @param L
- * @param m message to fill with Lua data
- * @types dbus type string
- * @stpos stack position where message data starts
- *
- * All arguments are popped from the stack.
- *
- * @return 0 if OK, <0 if not. In case of error, an error message is
- * pushed to the top of the stack.
- */
-int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
+/* msg_fromlua with the type stack of the caller, which holds the
+ * open containers if the conversion fails */
+static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos,
+		   TypeStack *stack, unsigned *stack_ptr)
 {
         unsigned n_array, n_struct;
-        TypeStack stack[BUS_CONTAINER_DEPTH];
-        unsigned stack_ptr = 0;
         int r, top, stpos0;
 
         assert_return(m, -EINVAL);
@@ -530,7 +515,7 @@ int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
                 const char *t;
 
                 if (n_array == 0 || (n_array == (unsigned) -1 && n_struct == 0)) {
-                        r = type_stack_pop(stack, ELEMENTSOF(stack), &stack_ptr, &types, &n_struct, &n_array, &stpos, &top);
+                        r = type_stack_pop(stack, BUS_CONTAINER_DEPTH, stack_ptr, &types, &n_struct, &n_array, &stpos, &top);
                         if (r < 0) {
 				lua_pushfstring(L, "invalid type string %s, no container to close", types);
                                 return r;
@@ -718,7 +703,7 @@ int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
                                 n_struct -= k;
                         }
 
-                        r = type_stack_push(stack, ELEMENTSOF(stack), &stack_ptr, types, n_struct, n_array, stpos + 1, lua_gettop(L));
+                        r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, lua_gettop(L), -1);
                         if (r < 0) {
 				lua_pushfstring(L, "container depth %u exceeded", BUS_CONTAINER_DEPTH);
                                 return r;
@@ -788,7 +773,7 @@ int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
                                 return r;
 			}
 
-                        r = type_stack_push(stack, ELEMENTSOF(stack), &stack_ptr, types, n_struct, n_array, stpos + 1, top);
+                        r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, top, -1);
                         if (r < 0) {
 				lua_pushfstring(L, "container depth %u exceeded", BUS_CONTAINER_DEPTH);
                                 return r;
@@ -838,9 +823,9 @@ int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
                         /* a dict entry has no table of its own, its key
                          * and value follow at stpos */
                         if (*t == SD_BUS_TYPE_STRUCT_BEGIN)
-                                r = type_stack_push(stack, ELEMENTSOF(stack), &stack_ptr, types, n_struct, n_array, stpos + 1, lua_gettop(L));
+                                r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, lua_gettop(L), -1);
                         else
-                                r = type_stack_push(stack, ELEMENTSOF(stack), &stack_ptr, types, n_struct, n_array, -1, -1);
+                                r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, -1, -1, stpos);
                         if (r < 0) {
 				lua_pushfstring(L, "container depth %u exceeded", BUS_CONTAINER_DEPTH);
                                 return r;
@@ -878,6 +863,82 @@ int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
 
 	lua_settop(L, stpos0 - 1);
 	return 1;
+}
+
+/* a dict key fit for an error message: short, printable ASCII */
+static int key_printable(const char *key, size_t len)
+{
+	if (len == 0 || len > 64)
+		return 0;
+
+	for (size_t i = 0; i < len; i++) {
+		if (key[i] < 0x20 || key[i] > 0x7e)
+			return 0;
+	}
+
+	return 1;
+}
+
+/* append the keys of the dict entries a failed value is in to the
+ * error message on the top of the stack: its stack index says little
+ * about a value inside of a dict */
+static void add_dict_keys(lua_State *L, const TypeStack *stack, unsigned n)
+{
+	int msg = lua_gettop(L), nkeys = 0;
+
+	if (lua_type(L, msg) != LUA_TSTRING || !lua_checkstack(L, 3 * n + 1))
+		return;
+
+	for (unsigned i = 0; i < n; i++) {
+		size_t len;
+		const char *key;
+
+		if (stack[i].keypos < 0)
+			continue;
+
+		/* a copy, as lua_tolstring converts a number in place */
+		lua_pushstring(L, nkeys ? "/'" : " (dict key '");
+		lua_pushvalue(L, stack[i].keypos);
+		key = lua_tolstring(L, -1, &len);
+
+		if (key == NULL || !key_printable(key, len)) {
+			lua_pop(L, 2);
+			continue;
+		}
+
+		lua_pushliteral(L, "'");
+		nkeys++;
+	}
+
+	if (nkeys) {
+		lua_pushliteral(L, ")");
+		lua_concat(L, lua_gettop(L) - msg + 1);
+	}
+}
+
+/**
+ * msg_fromlua
+ *
+ * @param L
+ * @param m message to fill with Lua data
+ * @types dbus type string
+ * @stpos stack position where message data starts
+ *
+ * All arguments are popped from the stack.
+ *
+ * @return 0 if OK, <0 if not. In case of error, an error message is
+ * pushed to the top of the stack.
+ */
+int msg_fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos)
+{
+	TypeStack stack[BUS_CONTAINER_DEPTH];
+	unsigned stack_ptr = 0;
+	int r = fromlua(L, m, types, stpos, stack, &stack_ptr);
+
+	if (r < 0)
+		add_dict_keys(L, stack, stack_ptr);
+
+	return r;
 }
 
 /* the fds duplicated for the values of a message (MSG_DUP_FDS) */

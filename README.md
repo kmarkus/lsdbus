@@ -1304,6 +1304,12 @@ any actions requiring the bus before exiting the loop.
 - write-only properties are no longer part of `GetAll` (they are
   flagged `SD_BUS_VTABLE_PROPERTY_EXPLICIT`). `GetAll` used to fail
   for an interface with a write-only property.
+- a method or property getter result that can not be converted to
+  D-Bus names the method or property and the reason in the message
+  of the D-Bus error, instead of just `invalid return value`.
+  `emit_properties_changed` (`vt:emitPropertiesChanged`) raises with
+  the reason a getter failed. It used to raise with the text of the
+  errno sd-bus maps the error to (e.g. `Permission denied`).
 - **BREAKING**: a string with data after a NUL byte is rejected with
   an error when it is converted to a D-Bus string. It used to be cut
   off at that byte. NUL bytes at its end (the padding of a fixed-size
