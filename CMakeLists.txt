@@ -156,4 +156,6 @@ set(CONFIG_TESTDIR "${CMAKE_INSTALL_DATADIR}/lsdbus/test" CACHE STRING "unit tes
 
 if(INSTALL_TESTS)
   install(DIRECTORY test/ DESTINATION ${CONFIG_TESTDIR})
+  # run by TestDisconnect.TestReconnectExample
+  install(FILES examples/reconnect.lua DESTINATION ${CONFIG_TESTDIR}/examples)
 endif()

@@ -19,7 +19,10 @@ local TestDisconnect = {}
 
 local dir = debug.getinfo(1, 'S').source:match("^@(.*/)") or "./"
 local peer_script = dir .. "disconnect-peer.lua"
-local example_script = dir .. "../examples/reconnect.lua"
+-- installed tests have the example next to them
+local example_script = dir .. "examples/reconnect.lua"
+local f = io.open(example_script)
+if f then f:close() else example_script = dir .. "../examples/reconnect.lua" end
 
 -- the interpreter running the tests, for the peers
 local lua_bin = "lua"
