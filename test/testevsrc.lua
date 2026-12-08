@@ -44,16 +44,25 @@ end
 
 function TestEvSrc:TestGC()
    need_posix()
+
+   local function add_ios()
+      for i=1,1000 do
+         local x,y = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM, 0)
+         assert(x, string.format("%d: %s", i, y))
+         b:add_io(x, lsdb.EPOLLIN, function() end)
+         unistd.close(x)
+         unistd.close(y)
+      end
+   end
+
+   -- warm up: the first round grows internal tables once, by an
+   -- amount that depends on the heap state left by earlier tests
+   add_ios()
+   collectgarbage()
    collectgarbage()
    local mem1 = collectgarbage('count')
 
-   for i=1,1000 do
-      local x,y = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM, 0)
-      assert(x, string.format("%d: %s", i, y))
-      b:add_io(x, lsdb.EPOLLIN, function() end)
-      unistd.close(x)
-      unistd.close(y)
-   end
+   add_ios()
 
    collectgarbage()
    collectgarbage()
