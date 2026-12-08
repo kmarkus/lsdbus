@@ -60,6 +60,10 @@ uint64_t lsdbus_checkuint64(lua_State *L, int idx)
 	if (!lsdbus_toint64(L, idx, &v))
 		luaL_argerror(L, idx, "integer expected");
 
+	/* negative in disguise: "-1", -1LL, or 2^63.. on 5.1/LuaJIT */
+	if (v > INT64_MAX)
+		luaL_argerror(L, idx, "out of range");
+
 	return v;
 }
 

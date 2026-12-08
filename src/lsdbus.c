@@ -190,9 +190,8 @@ static uint64_t check_call_timeout(lua_State *L, int idx)
 
 	usec = lsdbus_checkuint64(L, idx);
 
-	/* 0 would be the bus default. above INT64_MAX are negative ints,
-	 * -1LL, "-1" or 0xff..ULL in disguise, and wrap in sd-bus < 248 */
-	if (usec == 0 || usec > INT64_MAX)
+	/* 0 would be the bus default */
+	if (usec == 0)
 		luaL_argerror(L, idx, "timeout out of range");
 
 	return usec;

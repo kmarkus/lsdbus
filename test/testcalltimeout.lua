@@ -180,7 +180,7 @@ local function check_invalid(t, ...)
 end
 
 function TestCallTimeout:TestInvalidTimeout()
-   local range, neg, int = "timeout out of range", "must not be negative", "integer expected"
+   local range, neg, int = "out of range", "must not be negative", "integer expected"
    check_invalid(0, range)
    check_invalid("0", range)
    check_invalid("-1", range)
@@ -205,6 +205,16 @@ function TestCallTimeout:TestValidTimeout()
    end
 end
 
+-- a negative string used to wrap to a huge timeout
+function TestCallTimeout:TestSetBusTimeoutInvalid()
+   local t = b:get_method_call_timeout()
+   for _,v in ipairs{ "-5", -5, "x" } do
+      lu.assert_error(b.set_method_call_timeout, b, v)
+   end
+   lu.assert_error_msg_contains("out of range", b.set_method_call_timeout, b, "-5")
+   lu.assert_equals(b:get_method_call_timeout(), t)
+end
+
 function TestCallTimeout:TestLuaJITCdata()
    if not jit then lu.skip("LuaJIT only") end
    local C = assert(loadstring([[
@@ -212,8 +222,8 @@ function TestCallTimeout:TestLuaJITCdata()
    ]]))()
    lu.assert_true(b:call_timeout(C[1], DBUS, DBUS_PATH, DBUS, 'GetId'))
    lu.assert_true(b:call_timeout(C[2], DBUS, DBUS_PATH, DBUS, 'GetId'))
-   check_invalid(C[3], "timeout out of range")
-   check_invalid(C[4], "timeout out of range")
+   check_invalid(C[3], "out of range")
+   check_invalid(C[4], "out of range")
    check_invalid(C[5], "timeout out of range")
 end
 

@@ -127,6 +127,8 @@ function TestEvSrc:TestPeriodicLongPeriod()
    evsrc:unref()
    lu.assertErrorMsgContains("must not be negative",
       function() b:add_periodic(-1000, 0, function() end) end)
+   lu.assertErrorMsgContains("out of range",
+      function() b:add_periodic("-1000", 0, function() end) end)
 end
 
 --- regression: the usec argument of the periodic callback is the
