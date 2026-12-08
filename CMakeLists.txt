@@ -143,13 +143,14 @@ if(USE_EXPAT)
   install(FILES src/lsdbus/expat.lua DESTINATION ${CONFIG_LUADIR}/lsdbus/)
 endif()
 
-install(PROGRAMS
+set(LSDB_TOOLS
   tools/lsdb-call
   tools/lsdb-emit
   tools/lsdb-info
   tools/lsdb-mon
-  tools/lsdb-prop
-  DESTINATION ${CMAKE_INSTALL_BINDIR})
+  tools/lsdb-prop)
+
+install(PROGRAMS ${LSDB_TOOLS} DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 option(INSTALL_TESTS "Install the unit tests to CONFIG_TESTDIR" OFF)
 set(CONFIG_TESTDIR "${CMAKE_INSTALL_DATADIR}/lsdbus/test" CACHE STRING "unit test install dir")
@@ -158,4 +159,9 @@ if(INSTALL_TESTS)
   install(DIRECTORY test/ DESTINATION ${CONFIG_TESTDIR})
   # run by TestDisconnect.TestReconnectExample
   install(FILES examples/reconnect.lua DESTINATION ${CONFIG_TESTDIR}/examples)
+  # run by TestTools from ../tools, as in the source tree
+  get_filename_component(TESTDIR_PARENT ${CONFIG_TESTDIR} DIRECTORY)
+  # not executable: run with the test interpreter, and no shebang
+  # dependency for packagers
+  install(FILES ${LSDB_TOOLS} DESTINATION ${TESTDIR_PARENT}/tools)
 endif()
