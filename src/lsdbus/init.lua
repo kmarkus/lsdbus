@@ -148,14 +148,14 @@ local function watch_name_reply(ref, bus, name, callback, res, err)
    -- the watch has ended: collected (slot is nil), or unref'ed, which
    -- removes the slot's metatable
    if not getmetatable(slot) then return end
+   w.query = nil
    if res ~= '__error__' then
       w.owner = res
    elseif err[1] ~= lsdbus.error.NAME_HAS_NO_OWNER then
-      -- there is no owner to start from: w.query stays set, so the
-      -- match ignores every signal, and the slot stays the caller's
+      -- the owner is unknown, but with w.query cleared the match
+      -- reports the next change
       lsdbus.throw(err[1], "GetNameOwner %s: %s", name, err[2])
    end
-   w.query = nil
    callback(bus, name, w.owner)
 end
 
@@ -166,9 +166,9 @@ local weak = { __mode = 'v' }
 -- every change of it. owner is the unique name of the owner, or nil if
 -- the name has none. All calls, the first one included, come from the
 -- event loop, so it must run for the watch to report anything. If the
--- owner can not be queried (other than NameHasNoOwner), callback is
--- never called and the error is raised in the event loop; the slot
--- stays valid.
+-- owner can not be queried (other than NameHasNoOwner), the error is
+-- raised in the event loop, and callback is first called on the next
+-- change of the owner.
 -- @param bus bus connection
 -- @param name bus name to watch
 -- @param callback function(bus, name, owner)
@@ -211,10 +211,12 @@ function lsdbus.watch_name(bus, name, callback)
       watch_name_reply(ref, bus, name, callback, res, err)
    end
 
-   -- query only after subscribing, so no change in between is lost
-   local ok, query = pcall(bus.call_async, bus, on_reply, 'org.freedesktop.DBus',
-			   '/org/freedesktop/DBus', 'org.freedesktop.DBus',
-			   'GetNameOwner', 's', name)
+   -- query only after subscribing, so no change in between is lost.
+   -- No timeout: sd-bus fails an expired call even if its reply is
+   -- queued, e.g. after the loop was blocked longer than the timeout
+   local ok, query = pcall(bus.call_async_timeout, bus, math.huge, on_reply,
+			   'org.freedesktop.DBus', '/org/freedesktop/DBus',
+			   'org.freedesktop.DBus', 'GetNameOwner', 's', name)
    if not ok then
       slot:unref()
       error(query, 0)

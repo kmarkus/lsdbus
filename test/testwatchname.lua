@@ -67,22 +67,21 @@ local function wait_calls(n)
 end
 
 -- a bus that runs change() between watch_name's subscribing (match)
--- and querying (call_async): the signals of these changes reach b
--- before the query reply
+-- and querying (call_async_timeout): the signals of these changes
+-- reach b before the query reply
 local function racy_bus(change)
    return {
       match = function(_, ...) return b:match(...) end,
-      call_async = function(_, ...)
+      call_async_timeout = function(_, ...)
 	 change()
-	 return b:call_async(...)
+	 return b:call_async_timeout(...)
       end,
    }
 end
 
 -- a bus that collects the errors raised by watch_name's callbacks in
--- errs, which the event loop would only print. The query is sent with
--- the given call timeout (usec), if any.
-local function capturing_bus(errs, timeout)
+-- errs, which the event loop would only print
+local function capturing_bus(errs)
    local function capture(cb)
       return function(...)
 	 local ok, err = pcall(cb, ...)
@@ -91,12 +90,8 @@ local function capturing_bus(errs, timeout)
    end
    return {
       match = function(_, rule, cb) return b:match(rule, capture(cb)) end,
-      call_async = function(_, cb, ...)
-	 local t = b:get_method_call_timeout()
-	 b:set_method_call_timeout(timeout or t)
-	 local s = b:call_async(capture(cb), ...)
-	 b:set_method_call_timeout(t)
-	 return s
+      call_async_timeout = function(_, usec, cb, ...)
+	 return b:call_async_timeout(usec, capture(cb), ...)
       end,
    }
 end
@@ -342,19 +337,57 @@ function TestWatchName:TestCollectedBeforeReply()
    assert_silent(function() return n end)
 end
 
--- a failed query ends the watch and raises
-function TestWatchName:TestQueryFails()
-   local errs, n = {}, 0
-   -- sd-bus fails a call whose timeout (1us) has passed before it
-   -- dispatches the reply
-   -- the slot stays valid: teardown unrefs it
-   slots[#slots+1] = lsdb.watch_name(capturing_bus(errs, 1), name, function() n = n + 1 end)
+-- the query has no timeout, so a loop blocked longer than the bus'
+-- call timeout does not fail it. sd-bus would, even with the reply
+-- already queued, as it handles timeouts before queued messages.
+function TestWatchName:TestQuerySurvivesBlockedLoop()
+   local peer_uname = unique_name(peer)
+   local t = b:get_method_call_timeout()
+   b:set_method_call_timeout(100*1000)
+   local sent = {}
+   local bus = {
+      match = function(_, ...) return b:match(...) end,
+      call_async_timeout = function(_, usec, ...)
+	 sent[#sent+1] = usec
+	 return b:call_async_timeout(usec, ...)
+      end,
+   }
+   watch(bus)
+   -- peer does not dispatch: the call blocks b until its timeout
+   local ok, err = b:call(peer_uname, '/', 'lsdbus.test', 'Hang')
+   b:set_method_call_timeout(t)
+   lu.assert_false(ok)
+   lu.assert_equals(err[1], lsdb.error.TIMEOUT)
+   wait_calls(1)
+   lu.assert_equals(calls, { { name, nil } })
 
-   assert_silent(function() return n end)
-   lu.assert_equals(#errs, 1)
+   peer:request_name(name)
+   wait_calls(2)
+   lu.assert_equals(calls, { { name, nil }, { name, peer_uname } })
+   lu.assert_equals(sent, { math.huge })
+end
+
+-- a failed query raises, the watch reports the changes after it
+function TestWatchName:TestQueryFails()
+   local peer_uname = unique_name(peer)
+   local errs = {}
+   local bus = capturing_bus(errs)
+   local call_async_timeout = bus.call_async_timeout
+   bus.call_async_timeout = function(self, usec, cb, dest, path, intf, _, ...)
+      return call_async_timeout(self, usec, cb, dest, path, intf, 'NoSuchMethod', ...)
+   end
+   slots[#slots+1] = lsdb.watch_name(bus, name, function(_, n, owner)
+      calls[#calls+1] = { n, owner }
+   end)
+   lu.assert_true(run_until(function() return #errs == 1 end))
    local ename, emsg = lsdb.parse_err(errs[1])
-   lu.assert_equals(ename, lsdb.error.NO_REPLY)
+   lu.assert_equals(ename, lsdb.error.UNKNOWN_METHOD)
    lu.assert_str_contains(emsg, fmt("GetNameOwner %s: ", name))
+   lu.assert_equals(calls, {})
+
+   peer:request_name(name)
+   wait_calls(1)
+   lu.assert_equals(calls, { { name, peer_uname } })
 end
 
 -- ended watches leave no slot behind, their pending calls included
@@ -373,7 +406,7 @@ end
 function TestWatchName:TestQueryNotSent()
    local bus = {
       match = function(_, ...) return b:match(...) end,
-      call_async = function() error("call_async failed", 0) end,
+      call_async_timeout = function() error("call_async failed", 0) end,
    }
    -- the GC would remove the match too: rule it out
    collectgarbage("stop")

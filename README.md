@@ -650,27 +650,22 @@ All calls, the first one included, come from the event loop:
 (`bus:loop()` or `bus:run()`) must run for the watch to report
 anything.
 
-It first subscribes to the `NameOwnerChanged` signal for this name,
-then queries the current owner with an asynchronous `GetNameOwner`
-call and ignores the signal until the reply has been handled. The
-bus delivers messages to a connection in order, so the reply
-reflects every change signalled before it: such changes are folded
-into the first call, and no change is lost. Only signals sent by the
-bus itself count. If the query fails (other than with
-`NameHasNoOwner`), the watch ends: `callback` is never called, and
-the error is raised in the format of `lsdbus.throw` into the event
-loop, which prints it to stderr. The slot stays valid, to be unref'ed
-or collected as usual. An error raised by `callback` is printed the
-same way and does not end the watch.
+It first subscribes to the `NameOwnerChanged` signal for this name, then queries
+the current owner with an asynchronous `GetNameOwner` call and ignores the
+signal until the reply has been handled. The bus delivers messages to a
+connection in order, so the reply reflects every change signalled before it:
+such changes are folded into the first call, and no change is lost. Only signals
+sent by the bus itself count. The query is sent without a timeout, so a loop
+blocked longer than the bus' method call timeout does not lose it. If it fails
+(other than with `NameHasNoOwner`), the error is raised in the format of
+`lsdbus.throw` into the event loop, which prints it to stderr, and `callback` is
+first called on the next change of the owner. An error raised by `callback` is
+printed the same way and does not end the watch.
 
 > **Note**: the watch lasts as long as the returned slot. Hold a
 > reference to it, or the slot is garbage collected and the callback
 > is no longer called. Once the slot is unref'ed or collected, the
 > callback is not called again, not even for a query still pending.
-
-> **Note**: a failed query ends the watch with nothing but the event
-> loop's error output, e.g. `NoReply` if the bus' method call timeout
-> (`bus:set_method_call_timeout`) is too short for the query.
 
 **example**: [watch-name.lua](examples/watch-name.lua)
 
@@ -1290,6 +1285,10 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- `lsdbus.watch_name` sends its `GetNameOwner` query without a timeout (it had
+  the bus' method call timeout, 25s by default), and reports the owner changes
+  after a query that failed. Such a watch used to stay silent for good. It calls
+  `bus:call_async_timeout` instead of `bus:call_async`.
 - `bus:call_timeout`, `bus:callr_timeout` and `bus:call_async_timeout` call a
   method with a timeout for this call only, in usec, or `math.huge` for none.
 - build: without a build type and without C flags, CMake builds
