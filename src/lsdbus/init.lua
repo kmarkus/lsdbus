@@ -64,10 +64,12 @@ lsdbus.stdif = stdif
 
 --- Find a unique proxy for a possibly incomplete (s, p, i) spec.
 -- Empty strings are treated as wildcards resolved via introspection.
+-- An exact service, path or interface name wins over longer names
+-- containing it, a substring only matches if there is no exact name.
 -- @param bus bus connection
 -- @param s service name or substring
--- @param p object path or ""
--- @param i interface name or ""
+-- @param p object path, substring of one if not starting with '/', or ""
+-- @param i interface name or substring or ""
 -- @return true, proxy if a unique match is found
 -- @return false, {{s,p,i},...} candidates otherwise
 function lsdbus.find_proxy(bus, s, p, i)
@@ -99,9 +101,10 @@ function lsdbus.find_proxy(bus, s, p, i)
       end
    end
 
-   -- introspect and collect matching (path, interface) pairs
+   -- introspect and collect matching (path, interface) pairs. an
+   -- absolute path matches only exactly, a non-absolute one never
    local objects = common.introspect(bus, srv)
-   local cands = {}
+   local cands, exact = {}, {}
 
    for _, o in ipairs(objects) do
       local pmatch = false
@@ -126,10 +129,14 @@ function lsdbus.find_proxy(bus, s, p, i)
             end
             if imatch then
                cands[#cands + 1] = { srv, o.path, intf.name }
+               if intf.name == i then exact[#exact + 1] = cands[#cands] end
             end
          end
       end
    end
+
+   -- an exact interface wins over longer names containing it
+   if #exact > 0 then cands = exact end
 
    if #cands == 1 then
       return true, lsdbus.proxy.new(

@@ -330,6 +330,17 @@ local badall_interface = {
    },
 }
 
+-- for find_proxy: an interface and a path that are a prefix of others
+local fp_interface = {
+   name="lsdbus.test.fp",
+   methods={ Ping={ handler=function() end } },
+}
+
+local fp_test_interface = {
+   name="lsdbus.test.fp.test",
+   methods=fp_interface.methods,
+}
+
 local function emit_time(b)
    b:emit_signal(S.path, S.intf, "Time", "x", os.time())
 
@@ -337,6 +348,7 @@ end
 
 local b
 local vt1, vt2, vt3, vtp, vtb, vta
+local vtfp = {}
 local evsrcs = {}
 
 local function reload()
@@ -350,6 +362,7 @@ local function reload()
    if vtp then vtp:unref() end
    if vtb then vtb:unref() end
    if vta then vta:unref() end
+   for _, vt in ipairs(vtfp) do vt:unref() end
 
    vt1 = lsdb.server.new(b, "/1", interface)
    vt2 = lsdb.server.new(b, "/2", interface)
@@ -357,6 +370,11 @@ local function reload()
    vtp = lsdb.server.new(b, "/props", props_interface)
    vtb = lsdb.server.new(b, "/badres", badres_interface)
    vta = lsdb.server.new(b, "/badres", badall_interface)
+   vtfp = {
+      lsdb.server.new(b, "/fp", fp_interface),
+      lsdb.server.new(b, "/fp", fp_test_interface),
+      lsdb.server.new(b, "/fpx", fp_interface),
+   }
 
    vt1:emitAllPropertiesChanged(filter_props)
    vt2:emitAllPropertiesChanged(filter_props)
@@ -365,6 +383,8 @@ end
 
 b = lsdb.open(os.getenv('LSDBUS_BUS') or 'default')
 b:request_name(S.srv)
+-- a longer service name containing S.srv, for find_proxy
+b:request_name(S.srv .. ".fp")
 reload()
 
 evsrcs[#evsrcs+1] = b:add_signal(lsdb.SIGINT, function () b:exit_loop() end)

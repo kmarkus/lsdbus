@@ -756,6 +756,49 @@ function TestServer:TestFindProxyAmbiguous()
    lu.assert_equals(#cands, 3)
 end
 
+-- an exact name wins over longer ones containing it
+function TestServer:TestFindProxyExact()
+   local function check(s, p, i, path, intf)
+      local ok, prx = lsdb.find_proxy(b, s, p, i)
+      lu.assert_true(ok, prx)
+      lu.assert_equals(prx._obj, path)
+      lu.assert_equals(prx._intf.name, intf)
+   end
+   -- interface: not lsdbus.test.fp.test
+   check('lsdbus.test', '/fp', 'lsdbus.test.fp', '/fp', 'lsdbus.test.fp')
+   -- path: not /fpx, and the other way round
+   check('lsdbus.test', '/fpx', 'lsdbus.test.fp', '/fpx', 'lsdbus.test.fp')
+   -- service: not lsdbus.test.fp
+   check('lsdbus.test', '/1', 'testintf0', '/1', 'lsdbus.test.testintf0')
+   -- the interface also wins over a path substring
+   check('lsdbus.test', 'fp', 'lsdbus.test.fp.test', '/fp', 'lsdbus.test.fp.test')
+end
+
+function TestServer:TestFindProxySubstring()
+   -- unique substrings still resolve
+   local ok, prx = lsdb.find_proxy(b, 'test.fp', 'fpx', 'test.f')
+   lu.assert_true(ok, prx)
+   lu.assert_equals(prx._srv, 'lsdbus.test.fp')
+   lu.assert_equals(prx._obj, '/fpx')
+   lu.assert_equals(prx._intf.name, 'lsdbus.test.fp')
+
+   -- ambiguous substrings report the candidates
+   local cands
+   ok, cands = lsdb.find_proxy(b, 'lsdbus.test', '/fp', 'fp')
+   lu.assert_false(ok)
+   lu.assert_items_equals(cands, {
+      { 'lsdbus.test', '/fp', 'lsdbus.test.fp' },
+      { 'lsdbus.test', '/fp', 'lsdbus.test.fp.test' },
+   })
+
+   ok, cands = lsdb.find_proxy(b, 'bus.tes', '', '')
+   lu.assert_false(ok)
+   local names = {}
+   for _, c in ipairs(cands) do names[c[1]] = true end
+   lu.assert_true(names['lsdbus.test'])
+   lu.assert_true(names['lsdbus.test.fp'])
+end
+
 function TestServer:TestFindProxyNoMatch()
    local ok, cands = lsdb.find_proxy(b, 'no.such.service.zzz', '', '')
    lu.assert_false(ok)

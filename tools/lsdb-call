@@ -17,7 +17,9 @@ local function help()
 usage: lsdb-call SERVICE,PATH,INTERFACE,MEMBER [ARGTAB] [FLAGS]
 
 call a D-Bus method. service, path and interface may be omitted
-if they can be uniquely resolved via introspection.
+if they can be uniquely resolved via introspection, or given as a
+unique substring. an exact name wins over longer names containing
+it. paths starting with '/' only match exactly.
 examples:
 
 $ lsdb-call org.freedesktop.DBus,/org/freedesktop/DBus,org.freedesktop.DBus,ListNames
