@@ -85,10 +85,17 @@ int lsdbus_toint64(lua_State *L, int idx, uint64_t *out)
 
 	/* Where lua_Integer is narrower than 64 bit (Lua 5.1 and LuaJIT on
 	 * 32 bit targets, where it is ptrdiff_t), lua_tointegerx rejects
-	 * every number beyond it. Convert the lua_Number directly instead:
-	 * any integral value in the int64/uint64 range is accepted. */
-	if (sizeof(lua_Integer) < 8 && lua_type(L, idx) == LUA_TNUMBER) {
+	 * every number beyond it. On 5.1, 5.2 and LuaJIT the compat
+	 * lua_tointegerx casts out-of-range numbers, which is undefined
+	 * (aarch64 saturates 2^63 to INT64_MAX). Convert the lua_Number
+	 * directly instead: any integral value in the int64/uint64 range
+	 * is accepted. */
+	if ((sizeof(lua_Integer) < 8 || LUA_VERSION_NUM <= 502) &&
+	    lua_type(L, idx) == LUA_TNUMBER) {
 		lua_Number d = lua_tonumber(L, idx);
+
+		if (d != d)	/* NaN: the casts below would be undefined */
+			return 0;
 
 		if (d < 0) {
 			if (d < -9223372036854775808.0 || (lua_Number)(int64_t)d != d)
@@ -101,6 +108,17 @@ int lsdbus_toint64(lua_State *L, int idx, uint64_t *out)
 		}
 		return 1;
 	}
+
+#if LUA_VERSION_NUM <= 502
+	/* a numeric string takes the compat cast too: reject it outside
+	 * the int64 range, where that cast is undefined */
+	if (lua_type(L, idx) == LUA_TSTRING && lua_isnumber(L, idx)) {
+		lua_Number d = lua_tonumber(L, idx);
+
+		if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0))
+			return 0;
+	}
+#endif
 
 	*out = (uint64_t)lua_tointegerx(L, idx, &ok);
 

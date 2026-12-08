@@ -46,6 +46,21 @@ function TestMsg:TestWideInts()
                            -5000000000, 9007199254740992, 4294967296, 5000000000 })
 end
 
+-- NaN is no integer, in any integer slot
+function TestMsg:TestNaNInt()
+   for _,t in ipairs{ 'y', 'n', 'q', 'i', 'u', 'x', 't' } do
+      lu.assert_error_msg_contains("integer expected", b.testmsg, b, t, 0/0)
+   end
+end
+
+function TestMsg:TestHugeIntString()
+   for _,v in ipairs{ "9223372036854775808", "1e300", "nan" } do
+      for _,t in ipairs{ 'x', 't' } do
+         lu.assert_error_msg_contains("integer expected", b.testmsg, b, t, v)
+      end
+   end
+end
+
 function TestMsg:TestArray()
    local args = { -2, -1, 1, 2, 3, 4, 5, 6, 7, 9 }
    local ret = b:testmsg("ai", args)
