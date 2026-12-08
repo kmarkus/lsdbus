@@ -16,7 +16,7 @@ function TestProxy:setup()
    ok_hn, hn = pcall(proxy.new, b, 'org.freedesktop.hostname1', '/org/freedesktop/hostname1', 'org.freedesktop.hostname1')
 
    if not ok_td or not ok_hn then
-      lu.skip("timedate, hostname or login services unavailable")
+      lu.skip("needs systemd's timedated and hostnamed (real services)")
    end
 end
 

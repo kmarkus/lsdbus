@@ -192,6 +192,18 @@ function TestServer:TestCallt()
 end
 
 -- a Lua interface table must give each method arg's direction
+function TestServer:TestHas()
+   lu.assert_true(p1:HasMethod('pow'))
+   lu.assert_true(p1:HasProperty('Bar'))
+   lu.assert_true(p1:HasProperty('Wronly'))
+   lu.assert_true(p1:HasSignal('JobDone'))
+   -- per kind, not any member
+   lu.assert_false(p1:HasMethod('Bar'))
+   lu.assert_false(p1:HasProperty('pow'))
+   lu.assert_false(p1:HasSignal('pow'))
+   lu.assert_false(p1:HasMethod('GuineaPig'))
+end
+
 function TestServer:TestProxyNoDirection()
    local function mkproxy(dir)
       return proxy.new(b, 'lsdbus.test', '/1', {
