@@ -28,19 +28,18 @@ local function sh_quote(s)
    return "'" .. s:gsub("'", "'\\''") .. "'"
 end
 
-local function execute(cmd)
-   local r = os.execute(cmd)
-   return r == true or r == 0
-end
-
-local have_timeout = execute("command -v timeout >/dev/null")
+-- a hung peer kills itself: SIGALRM after 30 s. the peer runs with
+-- the same interpreter: FFI on LuaJIT, else luaposix, if present
+local alarm = jit
+   and 'local ok,f=pcall(require,"ffi") if ok then f.cdef"unsigned alarm(unsigned)" f.C.alarm(30) end'
+   or 'local ok,u=pcall(require,"posix.unistd") if ok then u.alarm(30) end'
 
 -- run a scenario, return its results and its whole output. the exit
--- status is the result "exit". timeout kills a peer that hangs.
+-- status is the result "exit".
 local function run_peer(scenario)
-   if not have_timeout then lu.skip("timeout (coreutils) not available") end
-   local setpath = fmt("package.path=%q package.cpath=%q", package.path, package.cpath)
-   local cmd = fmt("timeout -s KILL 30 %s -e %s %s %s %s 2>&1; echo exit $?",
+   local setpath = fmt("package.path=%q package.cpath=%q %s",
+		       package.path, package.cpath, alarm)
+   local cmd = fmt("%s -e %s %s %s %s 2>&1; echo exit $?",
 		   lua_bin, sh_quote(setpath), sh_quote(peer_script), scenario, bus)
    local f = io.popen(cmd)
    local res, log = {}, {}
