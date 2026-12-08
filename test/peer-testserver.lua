@@ -263,6 +263,11 @@ local badres_interface = {
 	 {direction="out", name="result", type="s"},
 	 handler=function() return "a\0b" end
       },
+      Ret2={
+	 {direction="out", name="a", type="s"},
+	 {direction="out", name="b", type="s"},
+	 handler=function() return "ok", "a\0b" end
+      },
       RetDict={
 	 {direction="out", name="result", type="a{sa{ss}}"},
 	 handler=function() return { outer={ ok="x", Tag="a\0b" } } end
