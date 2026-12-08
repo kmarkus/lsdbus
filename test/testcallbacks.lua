@@ -124,7 +124,8 @@ function TestCallbacks:TestRaiseInArg()
    local res, output = run_peer("raise_in_arg")
    check_done(res, output)
    lu.assert_equals(res.owned, "true", output)
-   for _,f in ipairs{"call", "call_async", "emit_signal", "testmsg"} do
+   for _,f in ipairs{"call", "call_async", "call_timeout", "callr_timeout",
+		     "call_async_timeout", "emit_signal", "testmsg"} do
       lu.assert_equals(res[f], "false", output)
    end
    -- no message is left to keep the bus alive

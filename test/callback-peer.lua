@@ -339,6 +339,12 @@ function scenarios.raise_in_arg()
       out("call", (pcall(b.call, b, name, S.path, S.intf, 'M', 'ai', raise_len)))
       out("call_async", (pcall(b.call_async, b, function() end,
 			       name, S.path, S.intf, 'M', 'ai', raise_len)))
+      out("call_timeout", (pcall(b.call_timeout, b, 1e6, name, S.path, S.intf,
+				 'M', 'ai', raise_len)))
+      out("callr_timeout", (pcall(b.callr_timeout, b, 1e6, name, S.path, S.intf,
+				  'M', 'ai', raise_len)))
+      out("call_async_timeout", (pcall(b.call_async_timeout, b, 1e6, function() end,
+				       name, S.path, S.intf, 'M', 'ai', raise_len)))
       out("emit_signal", (pcall(b.emit_signal, b, S.path, S.intf, 'Sig', 'ai', raise_len)))
       out("testmsg", (pcall(b.testmsg, b, 'ai', raise_len)))
    end

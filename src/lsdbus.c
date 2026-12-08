@@ -1,4 +1,5 @@
 #include <signal.h>
+#include <math.h>
 #include "lsdbus.h"
 #include "lsdbus_version.h"
 
@@ -179,10 +180,31 @@ static int lsdbus_open(lua_State *L)
 }
 
 /* bus methods */
-static int __lsdbus_bus_call(lua_State *L, int raw)
+/* per-call timeout in usec: 1..INT64_MAX, or math.huge for none */
+static uint64_t check_call_timeout(lua_State *L, int idx)
+{
+	uint64_t usec;
+
+	if (lua_type(L, idx) == LUA_TNUMBER && lua_tonumber(L, idx) == HUGE_VAL)
+		return UINT64_MAX;	/* sd-bus arms no timer */
+
+	usec = lsdbus_checkuint64(L, idx);
+
+	/* 0 would be the bus default. above INT64_MAX are negative ints,
+	 * -1LL, "-1" or 0xff..ULL in disguise, and wrap in sd-bus < 248 */
+	if (usec == 0 || usec > INT64_MAX)
+		luaL_argerror(L, idx, "timeout out of range");
+
+	return usec;
+}
+
+/* timed: the timeout is the first argument, the others follow it */
+static int __lsdbus_bus_call(lua_State *L, int raw, int timed)
 {
 	int ret;
+	uint64_t timeout = 0;	/* bus default */
 	const char *dest, *path, *intf, *memb, *types;
+	int o = timed ? 1 : 0;
 
 	sd_bus_error error = SD_BUS_ERROR_NULL;
 	sd_bus_message *m = NULL;
@@ -190,11 +212,14 @@ static int __lsdbus_bus_call(lua_State *L, int raw)
 
 	sd_bus *b = lua_checksdbus(L, 1);
 
-	dest = luaL_checkservice(L, 2);
-	path = luaL_checkpath(L, 3);
-	intf = luaL_checkintf(L, 4);
-	memb = luaL_checkmember(L, 5);
-	types = luaL_optstring(L, 6, NULL);
+	if (timed)
+		timeout = check_call_timeout(L, 2);
+
+	dest = luaL_checkservice(L, 2+o);
+	path = luaL_checkpath(L, 3+o);
+	intf = luaL_checkintf(L, 4+o);
+	memb = luaL_checkmember(L, 5+o);
+	types = luaL_optstring(L, 6+o, NULL);
 
 	ret = sd_bus_message_new_method_call(b, &m, dest, path, intf, memb);
 
@@ -203,13 +228,13 @@ static int __lsdbus_bus_call(lua_State *L, int raw)
 			   __func__, strerror(-ret));
 
 	if (types != NULL) {
-		ret = msg_fromlua_pcall(L, m, types, 7);
+		ret = msg_fromlua_pcall(L, m, types, 7+o);
 
 		if (ret<0)
 			goto out;
 	}
 
-	ret = sd_bus_call(b, m, 0, &error, &reply);
+	ret = sd_bus_call(b, m, timeout, &error, &reply);
 
 	if (ret<0) {
 		lua_pushboolean(L, 0);
@@ -240,8 +265,10 @@ out:
 	return ret;
 }
 
-static int lsdbus_bus_call(lua_State *L) { return __lsdbus_bus_call(L, 0); }
-static int lsdbus_bus_callr(lua_State *L) { return __lsdbus_bus_call(L, MSG_RAW); }
+static int lsdbus_bus_call(lua_State *L) { return __lsdbus_bus_call(L, 0, 0); }
+static int lsdbus_bus_callr(lua_State *L) { return __lsdbus_bus_call(L, MSG_RAW, 0); }
+static int lsdbus_bus_call_timeout(lua_State *L) { return __lsdbus_bus_call(L, 0, 1); }
+static int lsdbus_bus_callr_timeout(lua_State *L) { return __lsdbus_bus_call(L, MSG_RAW, 1); }
 
 void push_string_or_nil(lua_State *L, const char* s)
 {
@@ -439,23 +466,28 @@ static int method_callback(sd_bus_message *m, void *userdata, sd_bus_error *ret_
 	return c.ret;
 }
 
-static int lsdbus_call_async(lua_State *L)
+/* timed: the timeout is the first argument, the others follow it */
+static int __lsdbus_call_async(lua_State *L, int timed)
 {
 	int ret;
-	uint64_t timeout;
+	uint64_t timeout = 0;	/* bus default */
 	const char *dest, *path, *intf, *memb, *types;
+	int o = timed ? 1 : 0;
 
 	sd_bus_slot *slot;
 	sd_bus_message *m = NULL;
 
 	sd_bus *b = lua_checksdbus(L, 1);
 
-	luaL_checktype(L, 2, LUA_TFUNCTION);
-	dest = luaL_checkservice(L, 3);
-	path = luaL_checkpath(L, 4);
-	intf = luaL_checkintf(L, 5);
-	memb = luaL_checkmember(L, 6);
-	types = luaL_optstring(L, 7, NULL);
+	if (timed)
+		timeout = check_call_timeout(L, 2);
+
+	luaL_checktype(L, 2+o, LUA_TFUNCTION);
+	dest = luaL_checkservice(L, 3+o);
+	path = luaL_checkpath(L, 4+o);
+	intf = luaL_checkintf(L, 5+o);
+	memb = luaL_checkmember(L, 6+o);
+	types = luaL_optstring(L, 7+o, NULL);
 
 	ret = sd_bus_message_new_method_call(b, &m, dest, path, intf, memb);
 
@@ -464,20 +496,13 @@ static int lsdbus_call_async(lua_State *L)
 			   __func__, strerror(-ret));
 
 	if (types != NULL) {
-		ret = msg_fromlua_pcall(L, m, types, 8);
+		ret = msg_fromlua_pcall(L, m, types, 8+o);
 
 		if (ret<0) {
 			/* error pushed by msg_fromlua_pcall */
 			sd_bus_message_unref(m);
 			return lua_error(L);
 		}
-	}
-
-	ret = sd_bus_get_method_call_timeout(b, &timeout);
-
-	if(ret<0) {
-		sd_bus_message_unref(m);
-		luaL_error(L, "%s: failed to get call timeout: %s", __func__, strerror(-ret));
 	}
 
 	ret = sd_bus_call_async(b, &slot, m, method_callback, evl_cb_userdata(L), timeout);
@@ -487,7 +512,7 @@ static int lsdbus_call_async(lua_State *L)
 	if (ret<0)
 		luaL_error(L, "call_async failed: %s", strerror(-ret));
 
-	regtab_store(L,	REG_SLOT_TABLE, slot, 2);
+	regtab_store(L,	REG_SLOT_TABLE, slot, 2+o);
 	lsdbus_slot_push(L, slot, LSDBUS_SLOT_TYPE_ASYNC);
 
 	/* a slot that is collected cancels its call. keep it until the
@@ -495,6 +520,9 @@ static int lsdbus_call_async(lua_State *L)
 	regtab_store(L, REG_ASYNC_TABLE, slot, -1);
 	return 1;
 }
+
+static int lsdbus_call_async(lua_State *L) { return __lsdbus_call_async(L, 0); }
+static int lsdbus_call_async_timeout(lua_State *L) { return __lsdbus_call_async(L, 1); }
 
 static int __lsdbus_testmsg(lua_State *L, int raw)
 {
@@ -706,7 +734,10 @@ static const luaL_Reg lsdbus_bus_m [] = {
 	{ "set_method_call_timeout", lsdbus_bus_set_method_call_timeout },
 	{ "call", lsdbus_bus_call },
 	{ "callr", lsdbus_bus_callr },
+	{ "call_timeout", lsdbus_bus_call_timeout },
+	{ "callr_timeout", lsdbus_bus_callr_timeout },
 	{ "call_async", lsdbus_call_async },
+	{ "call_async_timeout", lsdbus_call_async_timeout },
 	{ "match_signal", lsdbus_match_signal },
 	{ "match", lsdbus_match },
 	{ "add_object_vtable", lsdbus_add_object_vtable },

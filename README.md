@@ -992,15 +992,31 @@ The `proxy:SetAV` uses the tovariant functions internally.
 | `bus:get_fd()`                                                                | see `sd_event_get_fd(3)`                     |
 | `table = bus:context()`                                                       | see `sd_bus_message_set_destination(3)` etc. |
 | `table = bus:credentials()`                                                   | see `sd_bus_query_sender_creds(3)`           |
-| `number = bus:get_method_call_timeout`                                        | see `sd_bus_get_method_call_timeout(3)`      |
-| `bus:set_method_call_timeout`                                                 | see `sd_bus_set_method_call_timeout(3)`      |
+| `usec = bus:get_method_call_timeout()`                                        | see `sd_bus_get_method_call_timeout(3)`      |
+| `bus:set_method_call_timeout(usec)`                                           | see `sd_bus_set_method_call_timeout(3)`      |
 | `res = bus:testmsg(typestr, args...)`                                         | test Lua->D-Bus->Lua message roundtrip       |
 | `ret, res... = bus:call(dest, path, intf, member, typestr, args...)`          | plumbing, prefer lsdbus.proxy                |
+| `ret, res... = bus:callr(dest, path, intf, member, typestr, args...)`         | `call` with raw variants in the results      |
+| `ret, res... = bus:call_timeout(usec, dest, ...)`                             | `call` with a timeout, see below             |
+| `ret, res... = bus:callr_timeout(usec, dest, ...)`                            | `callr` with a timeout, see below            |
 | `slot = bus:call_async(callback, dest, path, intf, member, typestr, args...)` | plumbing async method invocation             |
+| `slot = bus:call_async_timeout(usec, callback, dest, ...)`                    | `call_async` with a timeout, see below       |
 | `slot = bus:add_object_vtable(path, vtab_raw)`                                | plumbing, use lsdbus.server instead          |
 
 
 **Notes**:
+
+- `call_timeout`, `callr_timeout` and `call_async_timeout` take the method call
+  timeout for this call as their first argument, followed by the arguments of
+  `call`, `callr` and `call_async`. `usec` is an integer from 1 to 2^63-1, or
+  `math.huge` for no timeout. Anything else, 0 included, raises an argument
+  error. For the bus' timeout (`set_method_call_timeout`), use the methods
+  without `_timeout`. A call that times out fails as with the bus' timeout:
+  `call` returns `false` and a `Timeout` error, the `call_async` callback gets
+  `"__error__"` and a `NoReply` error. A call with `math.huge` waits until it is
+  answered, the peer disconnects, the connection is closed or (async) the slot
+  is unref'ed: a peer that never answers blocks `call_timeout` and keeps a
+  `call_async_timeout` pending.
 
 - `lsdb.open` accepts an optional string parameter to indicate which
   bus to open:
@@ -1274,6 +1290,8 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- `bus:call_timeout`, `bus:callr_timeout` and `bus:call_async_timeout` call a
+  method with a timeout for this call only, in usec, or `math.huge` for none.
 - build: without a build type and without C flags, CMake builds
   `RelWithDebInfo` (`-O2 -g -DNDEBUG`) instead of without any `-O`
   flag. `core.so` exports only `luaopen_lsdbus_core`.
