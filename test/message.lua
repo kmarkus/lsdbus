@@ -263,7 +263,7 @@ function TestMsg:TestInvalidArg()
    local function invalid_msg()
       return b:testmsg("s", false)
    end
-   local exp_err = "bad argument #3 (string expected, got boolean)"
+   local exp_err = "message argument #1 (string expected, got boolean)"
    lu.assert_error_msg_contains(exp_err, invalid_msg)
 end
 
@@ -278,7 +278,7 @@ end
 -- a D-Bus string ends at its first NUL byte: NUL padding is dropped,
 -- data after a NUL byte is an error
 function TestMsg:TestStringWithNUL()
-   local exp_err = "bad argument #3 (string has data after a NUL byte)"
+   local exp_err = "message argument #1 (string has data after a NUL byte)"
    lu.assert_error_msg_contains(exp_err, b.testmsg, b, "s", "ab\0cd")
    lu.assert_error_msg_contains(exp_err, b.testmsg, b, "s", "a\0b")
    lu.assert_error_msg_contains(exp_err, b.testmsg, b, "s", "a\0\0b")
@@ -303,14 +303,59 @@ function TestMsg:TestInvalidValue()
    local function check(exp_err, ...)
       lu.assert_error_msg_contains(exp_err, b.testmsg, b, ...)
    end
-   check("failed to append arg #3 as 'o': Invalid argument", "o", "not/a/path")
-   check("failed to append arg #3 as 'g': Invalid argument", "g", "zzz")
-   check("failed to append arg #4 as 's': Invalid argument", "is", 1, "\255\254")
-   check("failed to append arg #3 as 'h'", "h", 9999)
-   check("failed to append arg #", "ao", { "/ok", "bad" })
+   check("message argument #1 (failed to append as 'o': Invalid argument)", "o", "not/a/path")
+   check("message argument #1 (failed to append as 'g': Invalid argument)", "g", "zzz")
+   check("message argument #2 (failed to append as 's': Invalid argument)", "is", 1, "\255\254")
+   check("message argument #1 (failed to append as 'h'", "h", 9999)
+   check("message argument #1 element 2 (failed to append as 'o'", "ao", { "/ok", "bad" })
    -- Lua 5.1 has no __len for tables
    local neglen = setmetatable({}, { __len=function() return -3 end })
-   if #neglen == -3 then check("invalid table length", "ai", neglen) end
+   if #neglen == -3 then check("message argument #1 (invalid table length)", "ai", neglen) end
+end
+
+-- the value in a container: its message argument and its position
+function TestMsg:TestInvalidNested()
+   local function check(exp_err, ...)
+      local ok, e = pcall(b.testmsg, b, ...)
+      lu.assert_false(ok)
+      lu.assert_equals(e, exp_err)
+   end
+   check("message argument #2 element 3 (integer expected, got string)",
+	 "sai", "x", { 1, 2, "x" })
+   check("message argument #2 field 2 (integer expected, got string)",
+	 "s(si)", "x", { "a", "b" })
+   check("message argument #1 element 2 field 2 (integer expected, got string)",
+	 "a(si)", { { "a", 1 }, { "b", "x" } })
+   check("message argument #1 element 2 element 1 (integer expected, got boolean)",
+	 "aai", { { 1 }, { true } })
+   check("message argument #1 element 2 (table expected, got number)",
+	 "a(si)", { { "a", 1 }, 5 })
+   check("message argument #1 element 2 (integer expected, got string)",
+	 "av", { { "i", 1 }, { "i", "x" } })
+   check("message argument #1 element 2 (variant typestring expected, got number)",
+	 "av", { { "i", 1 }, { 1, 2 } })
+   check("message argument #1 element 2 (variant table with 1 elements, expected 2)",
+	 "av", { { "i", 1 }, { "i" } })
+   check("message argument #2 (integer expected, got string) (dict key 'k')",
+	 "ia{si}", 1, { k="x" })
+   check("message argument #1 field 2 (integer expected, got string) (dict key 'k')",
+	 "(sa{sv})", { "x", { k={ "i", "y" } } })
+   check("message argument #3 (variant table expected, got string)",
+	 "iiv", 1, 2, "x")
+end
+
+-- the message argument and the reason survive a full stack. Lua
+-- 5.1 limits a C function to 8000 slots, the others to far more
+function TestMsg:TestInvalidArgFullStack()
+   if _VERSION ~= "Lua 5.1" or jit then lu.skip("Lua 5.1 only") end
+   for n = 7990, 7997 do
+      local args = {}
+      for i = 1, n do args[i] = 1 end
+      args[n] = "x"
+      lu.assert_error_msg_contains(
+	 ("message argument #%d (integer expected, got string)"):format(n),
+	 b.testmsg, b, ("i"):rep(n), unpack(args))
+   end
 end
 
 function TestMsg:TestInvalidArg2()
@@ -341,7 +386,7 @@ function TestMsg:TestInvalidNoArgs()
    local function invalid_msg()
       return b:testmsg("(siq)")
    end
-   local exp_err = "not a table but no value"
+   local exp_err = "message argument #1 (table expected, got no value)"
    lu.assert_error_msg_contains(exp_err, invalid_msg)
 end
 

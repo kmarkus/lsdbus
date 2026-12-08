@@ -1,3 +1,4 @@
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -192,13 +193,13 @@ static int push_int64(lua_State *L, uint64_t v, int is_signed)
  *
  * @param L
  * @pos relative or absolute stack position of table to unpack
- * @ctx	context to print in case of error
  * @return number of elements unpacked or -1 in case of error.
 
  * The table stays at pos. msg_fromlua drops the elements by resetting
  * the stack on container close, the table itself goes with the
- * enclosing container or the final reset. In the error case, a
- * string with the error message is pushed on top of the stack.
+ * enclosing container or the final reset. In the error case, the
+ * reason is pushed on top of the stack. The caller checks that pos
+ * holds a table.
  *
  * limit: a container is unpacked onto the Lua stack as a whole, so
  * its size is bound by the stack: about 8000 elements on Lua 5.1
@@ -206,31 +207,22 @@ static int push_int64(lua_State *L, uint64_t v, int is_signed)
  * (LUAI_MAXSTACK), half of that for dicts. To lift it, convert the
  * elements one by one (lua_geti, lua_next) instead of exploding.
  */
-static int table_explode(lua_State *L, int pos, const char *ctx)
+static int table_explode(lua_State *L, int pos)
 {
-	int len, type;
+	int len;
 
 	pos = lua_absindex(L, pos);
-	type = lua_type(L, pos);
-
-	if (type != LUA_TTABLE) {
-		lua_pushfstring(
-			L, "msg_fromlua: error at %s: arg %d not a table but %s",
-			ctx, pos, lua_typename(L, type));
-		return -1;
-	}
-
 	lua_len(L, pos);
 	len = lua_tointeger(L, -1);
 	lua_pop(L, 1);
 
 	if (len < 0) {
-		lua_pushfstring(L, "msg_fromlua: error at %s: invalid table length", ctx);
+		lua_pushliteral(L, "invalid table length");
 		return -1;
 	}
 
 	if (!msg_checkstack(L, len+2)) {
-		lua_pushfstring(L, "msg_fromlua: error at %s: table too large", ctx);
+		lua_pushliteral(L, "table too large");
 		return -1;
 	}
 
@@ -250,24 +242,15 @@ static int table_explode(lua_State *L, int pos, const char *ctx)
  * (ipairs). The function returns the sum of keys and values pushed
  * onto the stack.
  */
-static int dict_explode(lua_State *L, int pos, const char *ctx)
+static int dict_explode(lua_State *L, int pos)
 {
-	int len=0, type;
+	int len=0;
 
 	pos = lua_absindex(L, pos);
-	type = lua_type(L, pos);
-
-	if (type != LUA_TTABLE) {
-		lua_pushfstring(
-			L, "msg_fromlua: error at %s: arg %d not a table but %s",
-			ctx, pos, lua_typename(L, type));
-		return -1;
-	}
-
 	lua_pushnil(L);  /* first key */
 	while (lua_next(L, pos) != 0) {
 		if (!msg_checkstack(L, 4)) {
-			lua_pushfstring(L, "msg_fromlua: error at %s: table too large", ctx);
+			lua_pushliteral(L, "table too large");
 			return -1;
 		}
 
@@ -316,6 +299,8 @@ typedef struct {
 	int stackpos;
 	int top;
 	int keypos;	/* dict entry: stack index of its key, else -1 */
+	const char *label; /* "element", "field" or NULL: names the
+			    * position of a value in it in error messages */
 } TypeStack;
 
 static int type_stack_push(TypeStack *stack,
@@ -326,7 +311,8 @@ static int type_stack_push(TypeStack *stack,
 			   unsigned n_array,
 			   int stackpos,
 			   int top,
-			   int keypos) {
+			   int keypos,
+			   const char *label) {
         assert(stack);
         assert(max > 0);
 
@@ -339,6 +325,7 @@ static int type_stack_push(TypeStack *stack,
 	stack[*i].stackpos = stackpos;
 	stack[*i].top = top;
 	stack[*i].keypos = keypos;
+	stack[*i].label = label;
         (*i)++;
 
         return 0;
@@ -490,13 +477,60 @@ static int signature_element_length(const char *s, size_t *l) {
         return signature_element_length_internal(s, true, 0, 0, l);
 }
 
+/* push an error about the value at stack index pos: "message argument
+ * #argno", the position of the value in the open containers, then the
+ * reason. argno counts the top-level complete types of the signature,
+ * the same for every caller, unlike a stack index. returns -EINVAL */
+static int argerr(lua_State *L, int argno, const TypeStack *stack, unsigned n,
+		  int pos, const char *fmt, ...)
+{
+	va_list ap;
+	int base = lua_gettop(L);
+
+	/* no room for the pieces: push one string, without the
+	 * position. the slot is still reserved, by the call itself
+	 * or by table_explode */
+	if (!msg_checkstack(L, n + 4)) {
+		char reason[256], msg[300];
+
+		va_start(ap, fmt);
+		vsnprintf(reason, sizeof(reason), fmt, ap);
+		va_end(ap);
+		snprintf(msg, sizeof(msg), "message argument #%d (%s)", argno, reason);
+		lua_pushstring(L, msg);
+		return -EINVAL;
+	}
+
+	lua_pushfstring(L, "message argument #%d", argno);
+
+	for (unsigned i = 0; i < n; i++) {
+		/* the position in container i: the value, or the
+		 * container below it, whose frame saved where i resumes */
+		int p = (i + 1 < n) ? stack[i + 1].stackpos - 1 : pos;
+
+		if (stack[i].label != NULL)
+			lua_pushfstring(L, " %s %d", stack[i].label, p - stack[i].top);
+	}
+
+	lua_pushliteral(L, " (");
+	va_start(ap, fmt);
+	lua_pushvfstring(L, fmt, ap);
+	va_end(ap);
+	lua_pushliteral(L, ")");
+	lua_concat(L, lua_gettop(L) - base);
+
+	return -EINVAL;
+}
+
+#define ARGERR(pos, ...) argerr(L, argno, stack, *stack_ptr, pos, __VA_ARGS__)
+
 /* msg_fromlua with the type stack of the caller, which holds the
  * open containers if the conversion fails */
 static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos,
 		   TypeStack *stack, unsigned *stack_ptr)
 {
         unsigned n_array, n_struct;
-        int r, top, stpos0;
+        int r, top, stpos0, argno = 0;
 
         assert_return(m, -EINVAL);
         assert_return(types, -EINVAL);
@@ -537,6 +571,11 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
                         continue;
                 }
 
+                /* a top-level value: the next message argument. a
+                 * value in a container keeps the one of the container */
+                if (*stack_ptr == 0)
+                        argno = stpos - stpos0 + 1;
+
                 t = types;
                 if (n_array != (unsigned) -1)
                         n_array--;
@@ -551,9 +590,8 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 			uint64_t v;
 			uint8_t x;
 			if (!lsdbus_toint64(L, stpos, &v)) {
-				lua_pushfstring(L, "failed to convert arg #%d (integer expected, got %s)",
-						stpos, lua_typename(L, lua_type(L, stpos)));
-				return -1;
+				return ARGERR(stpos, "integer expected, got %s",
+					      luaL_typename(L, stpos));
 			}
 			x = (uint8_t)v;
 			dbg("append BYTE %c", x);
@@ -565,9 +603,8 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
                 case SD_BUS_TYPE_BOOLEAN: {
 			int type = lua_type(L, stpos);
 			if (type != LUA_TBOOLEAN) {
-				lua_pushfstring(L, "bad argument #%d (boolean expected, got %s)",
-						stpos, lua_typename(L, type));
-				return -1;
+				return ARGERR(stpos, "boolean expected, got %s",
+					      lua_typename(L, type));
 			}
 			int x = lua_toboolean(L, stpos);
 			dbg("append bool %i", x);
@@ -585,9 +622,8 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 			static_assert(sizeof(int32_t) == sizeof(int), "int != int32_t");
 
 			if (!lsdbus_toint64(L, stpos, &v)) {
-				lua_pushfstring(L, "failed to convert arg #%d (integer expected, got %s)",
-						stpos, lua_typename(L, lua_type(L, stpos)));
-				return -1;
+				return ARGERR(stpos, "integer expected, got %s",
+					      luaL_typename(L, stpos));
 			}
 
 			x = (uint32_t)v;
@@ -603,9 +639,8 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
                         uint16_t x;
 
 			if (!lsdbus_toint64(L, stpos, &v)) {
-				lua_pushfstring(L, "failed to convert arg #%d (integer expected, got %s)",
-						stpos, lua_typename(L, lua_type(L, stpos)));
-				return -1;
+				return ARGERR(stpos, "integer expected, got %s",
+					      luaL_typename(L, stpos));
 			}
 
 			x = (uint16_t)v;
@@ -620,9 +655,8 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
                         uint64_t x;
 
 			if (!lsdbus_toint64(L, stpos, &x)) {
-				lua_pushfstring(L, "failed to convert arg #%d (integer expected, got %s)",
-						stpos, lua_typename(L, lua_type(L, stpos)));
-				return -1;
+				return ARGERR(stpos, "integer expected, got %s",
+					      luaL_typename(L, stpos));
 			}
 
                         dbg("append UINT64 %lu", x);
@@ -638,9 +672,8 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 			x = lua_tonumberx(L, stpos, &ok);
 
 			if (!ok) {
-				lua_pushfstring(L, "failed to convert arg #%d (number expected, got %s)",
-						stpos, lua_typename(L, lua_type(L, stpos)));
-				return -1;
+				return ARGERR(stpos, "number expected, got %s",
+					      luaL_typename(L, stpos));
 			}
 
 			dbg("append DOUBLE %f", x);
@@ -656,9 +689,8 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 			const char *x = lua_tolstring(L, stpos, &len);
 
 			if (x == NULL) {
-				lua_pushfstring(L, "bad argument #%d (string expected, got %s)",
-						stpos, lua_typename(L, lua_type(L, stpos)));
-				return -1;
+				return ARGERR(stpos, "string expected, got %s",
+					      luaL_typename(L, stpos));
 			}
 
 			/* a D-Bus string ends at its first NUL byte. NUL
@@ -666,8 +698,7 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 			 * that byte would be cut off */
 			for (size_t i = strlen(x); i < len; i++) {
 				if (x[i] != '\0') {
-					lua_pushfstring(L, "bad argument #%d (string has data after a NUL byte)", stpos);
-					return -1;
+					return ARGERR(stpos, "string has data after a NUL byte");
 				}
 			}
 
@@ -703,7 +734,25 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
                                 n_struct -= k;
                         }
 
-                        r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, lua_gettop(L), -1);
+			if (lua_type(L, stpos) != LUA_TTABLE)
+				return ARGERR(stpos, "table expected, got %s",
+					      luaL_typename(L, stpos));
+
+			/* exploded before the push, so that an error is
+			 * reported at the table in the parent container */
+			top = lua_gettop(L);
+			if (t[1] == SD_BUS_TYPE_DICT_ENTRY_BEGIN)
+				r = dict_explode(L, stpos);
+			else
+				r = table_explode(L, stpos);
+
+			if (r < 0)
+				return ARGERR(stpos, "%s", lua_tostring(L, -1));
+
+			/* a dict entry is named by its key, not by its
+			 * position in the stack */
+                        r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, top, -1,
+					    t[1] == SD_BUS_TYPE_DICT_ENTRY_BEGIN ? NULL : "element");
                         if (r < 0) {
 				lua_pushfstring(L, "container depth %u exceeded", BUS_CONTAINER_DEPTH);
                                 return r;
@@ -711,25 +760,13 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 
                         types = t + 1;
                         n_struct = k;
-
-			/* first array param is size of array */
-                        /* n_array = va_arg(ap, unsigned); */
-
-			if(t[1] == SD_BUS_TYPE_DICT_ENTRY_BEGIN) {
-				r = dict_explode(L, stpos, types-1);
-				n_array = r/2;
-
-			} else {
-				r = table_explode(L, stpos, types-1);
-				n_array = r;
-			}
-
-			if (r<0)
-				return r; /* error msg pushed by _explode function */
+			n_array = lua_gettop(L) - top;
+			if (t[1] == SD_BUS_TYPE_DICT_ENTRY_BEGIN)
+				n_array /= 2;
 
 			dbg("appending container %c of size %u", t[1], n_array);
 
-			stpos = lua_gettop(L) - r + 1;
+			stpos = top + 1;
                         break;
                 }
 
@@ -738,25 +775,22 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 
 			int ltype = lua_type(L, stpos);
 
-			if (ltype != LUA_TTABLE) {
-				lua_pushfstring(L, "invalid type %s of arg %d, expected table",
-						lua_typename(L,	ltype),	stpos);
-				return -EINVAL;
-			}
+			if (ltype != LUA_TTABLE)
+				return ARGERR(stpos, "variant table expected, got %s",
+					      lua_typename(L, ltype));
 
 			top = lua_gettop(L);
-			r = table_explode(L, stpos, s);
+			r = table_explode(L, stpos);
 
-			if (r != 2) {
-				lua_pushfstring(L, "invalid table at stpos %d", stpos);
-				return -EINVAL;
-			}
+			if (r < 0)
+				return ARGERR(stpos, "%s", lua_tostring(L, -1));
 
-			if (lua_type(L, -2) != LUA_TSTRING) {
-				lua_pushfstring(L, "variant: bad typestring (string expected, got %s)",
-						luaL_typename(L, -2));
-				return -EINVAL;
-			}
+			if (r != 2)
+				return ARGERR(stpos, "variant table with %d elements, expected 2", r);
+
+			if (lua_type(L, -2) != LUA_TSTRING)
+				return ARGERR(stpos, "variant typestring expected, got %s",
+					      luaL_typename(L, -2));
 
 			/* the typestring is parsed in the following
 			 * iterations, so it must stay on the stack to
@@ -768,12 +802,11 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 			dbg("pushing variant of type %s", s);
 
                         r = sd_bus_message_open_container(m, SD_BUS_TYPE_VARIANT, s);
-                        if (r < 0) {
-				lua_pushfstring(L, "failed to open variant container for typestr '%s', val: %s: %s", s, t, strerror(-r));
-                                return r;
-			}
+                        if (r < 0)
+				return ARGERR(stpos, "failed to open variant for typestr '%s': %s",
+					      s, strerror(-r));
 
-                        r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, top, -1);
+                        r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, top, -1, NULL);
                         if (r < 0) {
 				lua_pushfstring(L, "container depth %u exceeded", BUS_CONTAINER_DEPTH);
                                 return r;
@@ -821,11 +854,22 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
                         }
 
                         /* a dict entry has no table of its own, its key
-                         * and value follow at stpos */
-                        if (*t == SD_BUS_TYPE_STRUCT_BEGIN)
-                                r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, lua_gettop(L), -1);
-                        else
-                                r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, -1, -1, stpos);
+                         * and value follow at stpos. a struct is exploded
+                         * before the push, so that an error is reported
+                         * at the table in the parent container */
+                        if (*t == SD_BUS_TYPE_STRUCT_BEGIN) {
+				if (lua_type(L, stpos) != LUA_TTABLE)
+					return ARGERR(stpos, "table expected, got %s",
+						      luaL_typename(L, stpos));
+
+				top = lua_gettop(L);
+				if (table_explode(L, stpos) < 0)
+					return ARGERR(stpos, "%s", lua_tostring(L, -1));
+
+                                r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, top, -1, "field");
+				stpos = top + 1;
+			} else
+                                r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, -1, -1, stpos, NULL);
                         if (r < 0) {
 				lua_pushfstring(L, "container depth %u exceeded", BUS_CONTAINER_DEPTH);
                                 return r;
@@ -836,14 +880,6 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
                         n_array = (unsigned) -1;
 
 			dbg("struct: %c", *t);
-			if (*t == SD_BUS_TYPE_STRUCT_BEGIN) {
-				r = table_explode(L, stpos, t);
-				if (r<0) {
-					return r;
-				}
-				stpos = lua_gettop(L) - r + 1;
-			}
-
                         break;
                 }
 
@@ -854,16 +890,16 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 
                 /* a basic value sd-bus refuses, e.g. an invalid object
                  * path. the containers return their errors above */
-                if (r < 0) {
-			lua_pushfstring(L, "failed to append arg #%d as '%c': %s",
-					stpos - 1, *t, strerror(-r));
-                        return r;
-		}
+                if (r < 0)
+			return ARGERR(stpos - 1, "failed to append as '%c': %s",
+				      *t, strerror(-r));
         }
 
 	lua_settop(L, stpos0 - 1);
 	return 1;
 }
+
+#undef ARGERR
 
 /* a dict key fit for an error message: short, printable ASCII */
 static int key_printable(const char *key, size_t len)
@@ -880,8 +916,8 @@ static int key_printable(const char *key, size_t len)
 }
 
 /* append the keys of the dict entries a failed value is in to the
- * error message on the top of the stack: its stack index says little
- * about a value inside of a dict */
+ * error message on the top of the stack: the position of a value in
+ * a dict says nothing */
 static void add_dict_keys(lua_State *L, const TypeStack *stack, unsigned n)
 {
 	int msg = lua_gettop(L), nkeys = 0;
@@ -1281,10 +1317,9 @@ int msg_fromlua_pcall(lua_State *L, sd_bus_message *m, const char *types, int st
 	int top = lua_gettop(L);
 	struct fromlua_ctx c = { .m = m, .types = types, .stpos = lua_absindex(L, stpos) };
 
-	/* called with the whole stack, to keep the positions in the
-	 * error messages those of the caller's arguments. a light C
-	 * function with the context as extra last argument: a closure
-	 * would be allocated on every call */
+	/* called with the whole stack, as stpos is an index into it. a
+	 * light C function with the context as extra last argument: a
+	 * closure would be allocated on every call */
 	lua_pushcfunction(L, msg_fromlua_p);
 	lua_insert(L, 1);
 	lua_pushlightuserdata(L, &c);

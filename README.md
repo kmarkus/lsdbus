@@ -1274,6 +1274,12 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- an error about a value that can not be converted to D-Bus names its message
+  argument, counted in the signature, and its position in arrays and structs,
+  e.g. `message argument #2 element 3 (integer expected, got string)`. The same
+  value gives the same number for every caller (`bus:call`, a proxy, a signal, a
+  server result). It used to name a Lua stack slot (`bad argument #7 (...)`,
+  `failed to convert arg #7 (...)`), which differed per caller.
 - build: without a build type and without C flags, CMake builds
   `RelWithDebInfo` (`-O2 -g -DNDEBUG`) instead of without any `-O`
   flag. `core.so` exports only `luaopen_lsdbus_core`.

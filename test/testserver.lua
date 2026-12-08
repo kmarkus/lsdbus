@@ -633,12 +633,12 @@ end
 function TestServer:TestBadResultGet()
    local name, msg = badres_get("Str")
    lu.assert_equals(name, "org.freedesktop.DBus.Error.Failed")
-   lu.assert_str_matches(msg, "invalid return value of property Str: bad argument #%d+ " .. NUL_ERR)
+   lu.assert_str_matches(msg, "invalid return value of property Str: message argument #1 " .. NUL_ERR)
 
    -- with the key of the dict entry
    name, msg = badres_get("Dict")
    lu.assert_equals(name, "org.freedesktop.DBus.Error.Failed")
-   lu.assert_str_matches(msg, "invalid return value of property Dict: bad argument #%d+ "
+   lu.assert_str_matches(msg, "invalid return value of property Dict: message argument #1 "
 			 .. NUL_ERR .. " %(dict key 'Tag'%)")
 
    -- parts of a value in the reason: ASCII without '|'
@@ -658,7 +658,7 @@ function TestServer:TestBadResultGetAll()
    local ok, e = b:call(BADRES[1], BADRES[2], lsdb.PropIntf, 'GetAll', 's', 'lsdbus.test.badres1')
    lu.assert_false(ok)
    lu.assert_equals(e[1], "org.freedesktop.DBus.Error.Failed")
-   lu.assert_str_matches(e[2], "invalid return value of property Dict: bad argument #%d+ "
+   lu.assert_str_matches(e[2], "invalid return value of property Dict: message argument #1 "
 			 .. NUL_ERR .. " %(dict key 'Tag'%)")
 end
 
@@ -666,12 +666,40 @@ function TestServer:TestBadResultMethod()
    local ok, e = b:call(BADRES[1], BADRES[2], BADRES[3], 'Ret')
    lu.assert_false(ok)
    lu.assert_equals(e[1], "org.freedesktop.DBus.Error.InvalidArgs")
-   lu.assert_str_matches(e[2], "invalid return value of method Ret: bad argument #%d+ " .. NUL_ERR)
+   lu.assert_str_matches(e[2], "invalid return value of method Ret: message argument #1 " .. NUL_ERR)
 
    ok, e = b:call(BADRES[1], BADRES[2], BADRES[3], 'RetDict')
    lu.assert_false(ok)
-   lu.assert_str_matches(e[2], "invalid return value of method RetDict: bad argument #%d+ "
+   lu.assert_str_matches(e[2], "invalid return value of method RetDict: message argument #1 "
 			 .. NUL_ERR .. " %(dict key 'outer'/'Tag'%)")
+end
+
+-- the error names the message argument, the same for every caller
+function TestServer:TestMsgArgNumbering()
+   local exp = "message argument #2 (string expected, got table)"
+   local function check(f, ...)
+      local ok, e = pcall(f, ...)
+      lu.assert_false(ok)
+      lu.assert_equals(e, exp)
+   end
+   check(b.call, b, P.srv, '/1', P.intf, 'concat', 'ss', "a", {})
+   check(b.callr, b, P.srv, '/1', P.intf, 'concat', 'ss', "a", {})
+   check(b.call_async, b, function() end, P.srv, '/1', P.intf, 'concat', 'ss', "a", {})
+   check(p1.call, p1, 'concat', "a", {})
+   check(b.emit_signal, b, '/1', P.intf, 'HighWater', 'us', 1, {})
+   local vt = lsdb.server.new(b, "/msgarg", { name="lsdbus.test.msgarg",
+      signals={ Sig={ { name="a", type="u" }, { name="b", type="s" } } } })
+   check(vt.emit, vt, 'Sig', 1, {})
+   vt:unref()
+
+   -- a server result
+   local ok, e = b:call(BADRES[1], BADRES[2], BADRES[3], 'Ret2')
+   lu.assert_false(ok)
+   lu.assert_equals(e[2], "invalid return value of method Ret2: message argument #2 "
+		       .. "(string has data after a NUL byte)")
+   local _, msg = badres_get("Str")
+   lu.assert_equals(msg, "invalid return value of property Str: message argument #1 "
+		       .. "(string has data after a NUL byte)")
 end
 
 -- emit_properties_changed raises with the reason a getter failed:
@@ -687,7 +715,7 @@ function TestServer:TestBadResultEmit()
 
    local err = emit("Ok", "Str")
    lu.assert_str_matches(err, ".*emit_properties_changed failed: invalid return value of property Str: "
-			 .. "bad argument #%d+ " .. NUL_ERR)
+			 .. "message argument #1 " .. NUL_ERR)
    lu.assert_nil(err:find("Permission denied", 1, true))
 
    lu.assert_str_matches(emit("Dict"), ".*emit_properties_changed failed: invalid return value of "
