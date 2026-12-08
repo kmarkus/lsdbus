@@ -1,4 +1,4 @@
-image: gcc:bookworm
+image: gcc:trixie
 
 stages:
   - build
@@ -45,9 +45,13 @@ build-expat:
 test:
   stage: test
   needs: ["build"]
+  variables:
+    # uutils, needed by the lsdb-* tools (TestTools)
+    LUA_PATH: "/opt/uutils/lua/?.lua;;"
   before_script:
     - apt update
     - apt -y install dbus default-dbus-session-bus default-dbus-system-bus libsystemd0 libsystemd-dev
+    - git clone --depth 1 https://gitlab.com/kmarkus/uutils.git /opt/uutils
     - apt -y install cmake lua-unit lua-posix libmxml1 libmxml-dev lua-compat53-dev lua-expat
     - apt -y install luajit libluajit-5.1-dev
     - apt -y install lua5.1 liblua5.1-dev
@@ -74,9 +78,12 @@ test:
 test-expat:
   stage: test
   needs: ["build-expat"]
+  variables:
+    LUA_PATH: "/opt/uutils/lua/?.lua;;"
   before_script:
     - apt update
     - apt -y install dbus default-dbus-session-bus default-dbus-system-bus libsystemd0 libsystemd-dev
+    - git clone --depth 1 https://gitlab.com/kmarkus/uutils.git /opt/uutils
     - apt -y install cmake lua-unit lua-posix lua-expat
     - apt -y install lua5.4 liblua5.4-dev
     - cd build-5.4-expat && make install && cd ..
