@@ -51,6 +51,7 @@ test:
   before_script:
     - apt update
     - apt -y install dbus default-dbus-session-bus default-dbus-system-bus libsystemd0 libsystemd-dev
+    - mkdir -p /run/dbus  # trixie's dbus leaves it to tmpfiles
     - git clone --depth 1 https://gitlab.com/kmarkus/uutils.git /opt/uutils
     - apt -y install cmake lua-unit lua-posix libmxml1 libmxml-dev lua-compat53-dev lua-expat
     - apt -y install luajit libluajit-5.1-dev
@@ -83,6 +84,7 @@ test-expat:
   before_script:
     - apt update
     - apt -y install dbus default-dbus-session-bus default-dbus-system-bus libsystemd0 libsystemd-dev
+    - mkdir -p /run/dbus  # trixie's dbus leaves it to tmpfiles
     - git clone --depth 1 https://gitlab.com/kmarkus/uutils.git /opt/uutils
     - apt -y install cmake lua-unit lua-posix lua-expat
     - apt -y install lua5.4 liblua5.4-dev
