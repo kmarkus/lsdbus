@@ -37,7 +37,8 @@ usage: lsdb-info COMMAND [ARGS] [FLAGS]
  help                             print this help
 
 SERVICE, PATH and INTERFACE also match as plain substrings
-if no exact match is found.
+if no exact match is found. an exact name wins over longer
+names containing it.
 
 flags
  -r     raw output (dump internal introspection result)
@@ -90,9 +91,11 @@ local is_stdif = {
    ['org.freedesktop.DBus.Peer']=true
 }
 
--- match x against target: exact match, or plain substring match
-local function match(x, target)
-   return x == target or x:find(target, 1, true) ~= nil
+-- match x against target: exact match, or plain substring match if
+-- no name is exactly target
+local function match(x, target, has_exact)
+   if has_exact then return x == target end
+   return x:find(target, 1, true) ~= nil
 end
 
 local function show(spec, raw)
@@ -146,9 +149,22 @@ local function show(spec, raw)
       return
    end
 
+   -- an exact path or interface wins over longer names containing it
+   local pexact, iexact = false, false
+   for _, o in ipairs(objects) do
+      if o.path == p then pexact = true end
+   end
+   for _, o in ipairs(objects) do
+      if p == "" or match(o.path, p, pexact) then
+         for _, intf in ipairs(o.node.interfaces) do
+            if intf.name == i then iexact = true end
+         end
+      end
+   end
+
    print(bblue(srv))
    for _, o in ipairs(objects) do
-      local pmatch = (p == "") or match(o.path, p)
+      local pmatch = (p == "") or match(o.path, p, pexact)
       if pmatch then
          local path_shown = false
          for _, intf in ipairs(o.node.interfaces) do
@@ -156,7 +172,7 @@ local function show(spec, raw)
             if i == "" then
                imatch = show_stdif or not is_stdif[intf.name]
             else
-               imatch = match(intf.name, i)
+               imatch = match(intf.name, i, iexact)
             end
             if imatch then
                if not path_shown then

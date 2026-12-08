@@ -67,8 +67,10 @@ service, path and interface may be omitted if they can be
 uniquely resolved via introspection.
 
 service, path and interface support substring matching: if the
-exact name is not found, any non-unique substring of a known
-service/path/interface is accepted.
+exact name is not found, any unique substring of a known
+service/path/interface is accepted. an exact name wins over
+longer names containing it. paths starting with '/' only match
+exactly.
 
 flags
  -s     system bus

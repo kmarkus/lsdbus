@@ -1274,6 +1274,11 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+- `lsdb-call`, `lsdb-prop` and `lsdb-info`: an exact service, path or interface
+  name wins over longer names containing it, e.g.
+  `lsdb-call org.freedesktop.DBus,/org/freedesktop/DBus,org.freedesktop.DBus,ReloadConfig`
+  no longer fails as ambiguous with `org.freedesktop.DBus.Debug.Stats`.
+  `lsdbus.find_proxy` resolves the same way.
 - build: without a build type and without C flags, CMake builds
   `RelWithDebInfo` (`-O2 -g -DNDEBUG`) instead of without any `-O`
   flag. `core.so` exports only `luaopen_lsdbus_core`.
