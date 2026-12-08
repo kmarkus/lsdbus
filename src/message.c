@@ -754,7 +754,7 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
                         r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, top, -1,
 					    t[1] == SD_BUS_TYPE_DICT_ENTRY_BEGIN ? NULL : "element");
                         if (r < 0) {
-				lua_pushfstring(L, "container depth %u exceeded", BUS_CONTAINER_DEPTH);
+				lua_pushfstring(L, "container depth %d exceeded", BUS_CONTAINER_DEPTH);
                                 return r;
 			}
 
@@ -808,7 +808,7 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 
                         r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, stpos + 1, top, -1, NULL);
                         if (r < 0) {
-				lua_pushfstring(L, "container depth %u exceeded", BUS_CONTAINER_DEPTH);
+				lua_pushfstring(L, "container depth %d exceeded", BUS_CONTAINER_DEPTH);
                                 return r;
 			}
 
@@ -871,7 +871,7 @@ static int fromlua(lua_State *L, sd_bus_message *m, const char *types, int stpos
 			} else
                                 r = type_stack_push(stack, BUS_CONTAINER_DEPTH, stack_ptr, types, n_struct, n_array, -1, -1, stpos, NULL);
                         if (r < 0) {
-				lua_pushfstring(L, "container depth %u exceeded", BUS_CONTAINER_DEPTH);
+				lua_pushfstring(L, "container depth %d exceeded", BUS_CONTAINER_DEPTH);
                                 return r;
 			}
 
