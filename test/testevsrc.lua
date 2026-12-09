@@ -112,6 +112,29 @@ function TestEvSrc:TestUnrefInPeriodicCallback()
    lu.assert_equals(count, 1)
 end
 
+--- regression: an infinite run was rejected as out of range
+function TestEvSrc:TestRunInfinity()
+   local infs = { math.huge }
+   if jit then infs[2] = assert(loadstring("return 0xffffffffffffffffULL"))() end
+
+   for _,inf in ipairs(infs) do
+      local fired = false
+      local evsrc = b:add_periodic(1000, 0, function() fired = true end)
+      -- other sources may wake it up first
+      for _=1,100 do
+         b:run(inf)
+         if fired then break end
+      end
+      evsrc:unref()
+      lu.assert_true(fired)
+   end
+
+   -- -1LL has the same bits
+   local bad = { -1, "-1" }
+   if jit then bad[3] = assert(loadstring("return -1LL"))() end
+   for _,v in ipairs(bad) do lu.assert_error(b.run, b, v) end
+end
+
 --- regression: a period of 0 used to hang the process in the timer
 --- rearm loop
 function TestEvSrc:TestPeriodicZeroPeriod()

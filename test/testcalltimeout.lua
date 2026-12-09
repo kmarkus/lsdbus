@@ -208,11 +208,27 @@ end
 -- a negative string used to wrap to a huge timeout
 function TestCallTimeout:TestSetBusTimeoutInvalid()
    local t = b:get_method_call_timeout()
-   for _,v in ipairs{ "-5", -5, "x" } do
+   local bad = { "-5", -5, "x" }
+   if jit then bad[4] = assert(loadstring("return -1LL"))() end
+   for _,v in ipairs(bad) do
       lu.assert_error(b.set_method_call_timeout, b, v)
    end
    lu.assert_error_msg_contains("out of range", b.set_method_call_timeout, b, "-5")
    lu.assert_equals(b:get_method_call_timeout(), t)
+end
+
+-- regression: infinity was rejected as out of range
+function TestCallTimeout:TestSetBusTimeoutInfinity()
+   local t = b:get_method_call_timeout()
+   local infs = { math.huge }
+   if jit then infs[2] = assert(loadstring("return 0xffffffffffffffffULL"))() end
+
+   for _,inf in ipairs(infs) do
+      b:set_method_call_timeout(inf)
+      local ok, ret = pcall(b.call, b, DBUS, DBUS_PATH, DBUS, 'GetId')
+      b:set_method_call_timeout(t)
+      lu.assert_true(ok and ret)
+   end
 end
 
 function TestCallTimeout:TestLuaJITCdata()

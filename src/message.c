@@ -68,6 +68,25 @@ uint64_t lsdbus_checkuint64(lua_State *L, int idx)
 	return v;
 }
 
+/* usec, or infinity (UINT64_MAX): math.huge or a UINT64_MAX cdata */
+uint64_t lsdbus_checkusec(lua_State *L, int idx)
+{
+	if (lua_type(L, idx) == LUA_TNUMBER && lua_tonumber(L, idx) == HUGE_VAL)
+		return UINT64_MAX;
+
+	/* 10: LuaJIT's LUA_TCDATA. lsdbus_toint64 maps -1LL to UINT64_MAX
+	 * too: compare the text, which keeps the sign */
+	if (lua_type(L, idx) == 10) {
+		int inf = !strcmp(luaL_tolstring(L, idx, NULL), "18446744073709551615ULL");
+
+		lua_pop(L, 1);
+		if (inf)
+			return UINT64_MAX;
+	}
+
+	return lsdbus_checkuint64(L, idx);
+}
+
 uint64_t lsdbus_optuint64(lua_State *L, int idx, uint64_t def)
 {
 	return lua_isnoneornil(L, idx) ? def : lsdbus_checkuint64(L, idx);

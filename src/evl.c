@@ -326,7 +326,7 @@ int evl_run(lua_State *L)
 	struct lsdbus_bus *lsdbus = lua_checklsdbus(L, 1);
 	sd_event *loop = evl_get(L, lsdbus);
 
-	usec = lsdbus_optuint64(L, 2, 0);
+	usec = lua_isnoneornil(L, 2) ? 0 : lsdbus_checkusec(L, 2);
 
 	evl_check_finished(L, lsdbus, loop);
 

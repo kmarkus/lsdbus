@@ -633,7 +633,7 @@ static int lsdbus_bus_set_method_call_timeout(lua_State *L)
 {
 	int ret;
 	sd_bus *b = lua_checksdbus(L, 1);
-	uint64_t timeout = lsdbus_checkuint64(L, 2);
+	uint64_t timeout = lsdbus_checkusec(L, 2);
 
 	ret = sd_bus_set_method_call_timeout(b,	timeout);
 

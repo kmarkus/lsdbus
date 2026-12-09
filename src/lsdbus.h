@@ -75,6 +75,7 @@ int msg_tolua(lua_State *L, sd_bus_message* m, int flags);
 int lsdbus_toint64(lua_State *L, int idx, uint64_t *out);
 void lsdbus_push_uint64(lua_State *L, uint64_t v);
 uint64_t lsdbus_checkuint64(lua_State *L, int idx);
+uint64_t lsdbus_checkusec(lua_State *L, int idx);
 uint64_t lsdbus_optuint64(lua_State *L, int idx, uint64_t def);
 
 /* the state running loop(), run() or emit_properties_changed(), from

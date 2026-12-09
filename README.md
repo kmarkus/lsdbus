@@ -512,7 +512,8 @@ respectively. Alternatively,
 b:run(usec)
 ```
 
-allows running the loop for a limited time (see `sd_event_loop(3)`,
+allows running the loop for a limited time, or without a limit if
+`usec` is `math.huge` (see `sd_event_loop(3)`,
 `sd_event_run(3)` and `sd_event_exit(3)`.)
 
 If the bus connection is lost (e.g. the bus daemon restarted),
