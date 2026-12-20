@@ -72,6 +72,7 @@ APIs:
     - [Error `System.Error.ENOTCONN: Transport endpoint is not connected`](#error-systemerrorenotconn-transport-endpoint-is-not-connected)
     - [`System.Error.ENOTCONN` after exiting loop](#systemerrorenotconn-after-exiting-loop)
 - [ChangeLog](#changelog)
+    - [1.0.0](#100)
     - [1.0.0-rc4](#100-rc4)
     - [1.0.0-rc3](#100-rc3)
     - [1.0.0-rc2](#100-rc2)
@@ -138,38 +139,42 @@ $ cmake .. -DUSE_MXML=OFF -DUSE_EXPAT=ON && make
 ### Installing with LuaRocks
 
 CMake as described above is the primary build. LuaRocks is supported as
-an alternative for LuaRocks users. Only the development rock is published
-so far, so `--dev` is required:
+an alternative for LuaRocks users. On Debian or Ubuntu:
 
 ```sh
-$ luarocks install --dev lsdbus
+$ sudo apt-get install luarocks build-essential cmake libsystemd-dev \
+      libexpat1-dev lua5.4 liblua5.4-dev
+$ sudo luarocks --lua-version=5.4 install lsdbus
 ```
+
+The `luarocks` package of Debian and Ubuntu builds for Lua 5.1 unless
+`--lua-version` says otherwise. Lua 5.1, 5.2 and LuaJIT additionally need
+`lua-compat53-dev` (the `compat53` rock ships the Lua modules but not
+`compat-5.3.h`).
+
+`--dev` installs the current git master instead of the latest release.
 
 Unlike the CMake build, this defaults to the **luaexpat** backend, since
 that needs no `libmxml-dev` at build time (the `luaexpat` rock is pulled
 in as a dependency). The same `USE_MXML`/`USE_EXPAT` switches select the
-backend:
+backend (`libmxml-dev` required):
 
 ```sh
-$ luarocks install --dev lsdbus USE_MXML=ON USE_EXPAT=OFF
+$ sudo luarocks --lua-version=5.4 install lsdbus USE_MXML=ON USE_EXPAT=OFF
 ```
 
 Leaving them unset makes LuaRocks print `Warning: unmatched variable
 USE_MXML`. That is expected and harmless: it is how a rockspec says
 "not specified", and the build then picks its default.
 
-`libsystemd-dev` must be installed, and for Lua < 5.3 also
-`lua-compat53-dev` (the `compat53` rock ships the Lua modules but not
-`compat-5.3.h`).
-
 **LuaJIT**
 
 LuaRocks does not derive the LuaJIT include directory on its own, so
-point it at one:
+point it at one (`libluajit-5.1-dev` and `lua-compat53-dev` required):
 
 ```sh
-$ luarocks --lua-version=5.1 LUA=/usr/bin/luajit \
-      LUA_INCDIR=/usr/include/luajit-2.1 install --dev lsdbus
+$ sudo luarocks --lua-version=5.1 LUA=/usr/bin/luajit \
+      LUA_INCDIR=/usr/include/luajit-2.1 install lsdbus
 ```
 
 Use a separate `--tree` for LuaJIT: it shares the `5.1` rocks directory
@@ -1290,6 +1295,10 @@ any actions requiring the bus before exiting the loop.
 ## ChangeLog
 
 (only API changes)
+
+### 1.0.0
+
+- first stable release, no changes since 1.0.0-rc4.
 
 ### 1.0.0-rc4
 
