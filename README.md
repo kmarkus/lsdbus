@@ -72,6 +72,11 @@ APIs:
     - [Error `System.Error.ENOTCONN: Transport endpoint is not connected`](#error-systemerrorenotconn-transport-endpoint-is-not-connected)
     - [`System.Error.ENOTCONN` after exiting loop](#systemerrorenotconn-after-exiting-loop)
 - [ChangeLog](#changelog)
+    - [1.0.0-rc4](#100-rc4)
+    - [1.0.0-rc3](#100-rc3)
+    - [1.0.0-rc2](#100-rc2)
+    - [1.0.0-rc1](#100-rc1)
+    - [0.9.0 and earlier](#090-and-earlier)
 - [References](#references)
 
 <!-- markdown-toc end -->
@@ -85,8 +90,7 @@ First, ensure that the correct packages are installed. For example:
 $ sudo apt-get install cmake lua5.4 liblua5.4-dev libsystemd-dev libmxml-dev
 ```
 
-Lua versions <5.2 (incl. `luajit`) require `lua-compat53` and
-`lua-compat53-dev`.
+Lua 5.1, 5.2 and LuaJIT require `lua-compat53` and `lua-compat53-dev`.
 
 Build via CMake:
 
@@ -941,6 +945,7 @@ local vt = lsdb.server.new(b, "/my/path", interface, vt_errhdl)
 | `lsdbus.service_name_is_valid(n)`  | true if `n` is a valid bus name (`sd_bus_service_name_is_valid`) |
 | `lsdbus.tovariant(value)`          | encode an arbitrary Lua data structure into a lsdb variant table |
 | `lsdbus.tovariant2(value)`         | like above, but just return the value, not the typestr         |
+| `lsdbus.version()`                 | lsdbus version, e.g. `1.0.0`, or `git describe` of a checkout  |
 
 *Example* for `tovariant`
 
@@ -1286,6 +1291,11 @@ any actions requiring the bus before exiting the loop.
 
 (only API changes)
 
+### 1.0.0-rc4
+
+- build: the version reported by `lsdbus.version()` is the release tag in
+  builds from a release tarball or a release rock too, where it used to be
+  `unknown`. CMake takes it from `-DLSDBUS_VERSION=...` if given.
 - `lsdbus.watch_name` sends its `GetNameOwner` query without a timeout (it had
   the bus' method call timeout, 25s by default), and reports the owner changes
   after a query that failed. Such a watch used to stay silent for good. It calls
@@ -1303,6 +1313,9 @@ any actions requiring the bus before exiting the loop.
   `lsdb-call org.freedesktop.DBus,/org/freedesktop/DBus,org.freedesktop.DBus,ReloadConfig`
   no longer fails as ambiguous with `org.freedesktop.DBus.Debug.Stats`.
   `lsdbus.find_proxy` resolves the same way.
+
+### 1.0.0-rc3
+
 - build: without a build type and without C flags, CMake builds
   `RelWithDebInfo` (`-O2 -g -DNDEBUG`) instead of without any `-O`
   flag. `core.so` exports only `luaopen_lsdbus_core`.
@@ -1366,6 +1379,9 @@ any actions requiring the bus before exiting the loop.
   bus, and `b:exit_loop()` failed with "bus not attached" (see
   [Event loop](#event-loop)). Running a loop again after
   `b:exit_loop()` raises "event loop has exited" instead of hanging.
+
+### 1.0.0-rc2
+
 - **BREAKING**: `proxy.new` with a Lua interface table raises an
   error if a method arg has no valid `direction` (`in` or `out`).
   Such args used to be left out of the call silently. Introspected
@@ -1382,6 +1398,9 @@ any actions requiring the bus before exiting the loop.
   to receive signal arguments with variants not unpacked.
 - added `proxy:callrt`, `proxy:Getr` and `proxy:GetAllr`, the raw
   (variants not unpacked) versions of `callt`, `Get` and `GetAll`.
+
+### 1.0.0-rc1
+
 - **BREAKING** (LuaJIT only): the 64bit integer slots `t` and `x` now
   decode to `uint64_t` / `int64_t` cdata when the value exceeds 2^53,
   where a Lua number (a double there) silently lost precision. Values
@@ -1423,6 +1442,9 @@ any actions requiring the bus before exiting the loop.
   unreferenced and destroyed like all other handle types. Make sure to hold a
   reference to any handle you want to keep alive. On Lua 5.4+, handles
   support the `<close>` attribute for deterministic cleanup.
+
+### 0.9.0 and earlier
+
 - `proxy:error` now throws an error object (table with fields `name`,
   `msg`, `srv`, `obj`, `intf`) instead of a plain string. The object
   has a `__tostring` metamethod that produces the same format as
