@@ -90,8 +90,7 @@ First, ensure that the correct packages are installed. For example:
 $ sudo apt-get install cmake lua5.4 liblua5.4-dev libsystemd-dev libmxml-dev
 ```
 
-Lua versions <5.2 (incl. `luajit`) require `lua-compat53` and
-`lua-compat53-dev`.
+Lua 5.1, 5.2 and LuaJIT require `lua-compat53` and `lua-compat53-dev`.
 
 Build via CMake:
 
