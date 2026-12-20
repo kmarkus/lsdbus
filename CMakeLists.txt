@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(sdbus-lua VERSION 0.0.1 LANGUAGES C)
+project(lsdbus LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 
 # without a build type the compiler gets no optimization flag at all.
@@ -82,21 +82,33 @@ if( "${LUA_VER}" STREQUAL "5.1" OR "${LUA_VER}" STREQUAL "5.2" )
   cmake_path(GET COMPAT53 PARENT_PATH COMPAT53_DIR)
 endif()
 
-find_package(Git QUIET)
-if(Git_FOUND)
-  execute_process(
-    COMMAND ${GIT_EXECUTABLE} describe --tags --always --dirty
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    OUTPUT_VARIABLE LSDBUS_VERSION
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-    RESULT_VARIABLE GIT_RESULT
-  )
-  if(NOT GIT_RESULT EQUAL 0)
-    set(LSDBUS_VERSION "unknown")
-  endif()
-else()
+# set by the release rockspecs: luarocks drops .git after cloning.
+# else git archive (release tarballs) fills in src/VERSION via
+# export-subst; in a checkout it stays unexpanded and git describe is used
+# for this configure only: a later one without -D must not keep it
+set(LSDBUS_VERSION_OVERRIDE "${LSDBUS_VERSION}")
+unset(LSDBUS_VERSION CACHE)
+set(LSDBUS_VERSION "${LSDBUS_VERSION_OVERRIDE}")
+if("${LSDBUS_VERSION}" STREQUAL "")
+  file(STRINGS src/VERSION LSDBUS_VERSION LIMIT_COUNT 1)
+endif()
+# unexpanded, or left as %(...) by git < 2.35
+if("${LSDBUS_VERSION}" MATCHES "^\\$Format|%\\(" OR "${LSDBUS_VERSION}" STREQUAL "")
   set(LSDBUS_VERSION "unknown")
+  find_package(Git QUIET)
+  if(Git_FOUND)
+    execute_process(
+      COMMAND ${GIT_EXECUTABLE} describe --tags --match "[0-9]*.[0-9]*.[0-9]*" --always --dirty
+      WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+      OUTPUT_VARIABLE GIT_VERSION
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+      RESULT_VARIABLE GIT_RESULT
+    )
+    if(GIT_RESULT EQUAL 0)
+      set(LSDBUS_VERSION "${GIT_VERSION}")
+    endif()
+  endif()
 endif()
 message(STATUS "lsdbus version: ${LSDBUS_VERSION}")
 configure_file(src/lsdbus_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/lsdbus_version.h)

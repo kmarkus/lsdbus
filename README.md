@@ -946,6 +946,7 @@ local vt = lsdb.server.new(b, "/my/path", interface, vt_errhdl)
 | `lsdbus.service_name_is_valid(n)`  | true if `n` is a valid bus name (`sd_bus_service_name_is_valid`) |
 | `lsdbus.tovariant(value)`          | encode an arbitrary Lua data structure into a lsdb variant table |
 | `lsdbus.tovariant2(value)`         | like above, but just return the value, not the typestr         |
+| `lsdbus.version()`                 | lsdbus version, e.g. `1.0.0`, or `git describe` of a checkout  |
 
 *Example* for `tovariant`
 
@@ -1293,6 +1294,9 @@ any actions requiring the bus before exiting the loop.
 
 ### 1.0.0-rc4
 
+- build: the version reported by `lsdbus.version()` is the release tag in
+  builds from a release tarball or a release rock too, where it used to be
+  `unknown`. CMake takes it from `-DLSDBUS_VERSION=...` if given.
 - `lsdbus.watch_name` sends its `GetNameOwner` query without a timeout (it had
   the bus' method call timeout, 25s by default), and reports the owner changes
   after a query that failed. Such a watch used to stay silent for good. It calls
